@@ -185,6 +185,35 @@ uv run uvicorn app.main:app --reload
 The service answers `GET /health` with its identity and its environment, and
 the interactive documentation lives at `/docs`.
 
+## Docker
+
+The container is a production image: dependencies are installed from the
+locked `uv.lock` graph, it runs as a non-root user, and SQLite lives in a named
+volume instead of the container filesystem.
+
+```bash
+docker compose up --build
+```
+
+The API then answers at `http://localhost:8000`, unless `COE_PORT` selects a
+different host port. Docker loads the local `.env`; it is never copied into the
+image.
+
+There are no versioned SQLite migrations. The application creates a new or
+disposable schema from its SQLAlchemy models when it starts. The entrypoint
+does not seed by default. To seed the registry and import a KMZ explicitly,
+mount the KMZ and invoke the command:
+
+```bash
+docker compose run --rm \
+  -e GEOFENCE_KMZ_PATH=/seed/Quebradas-Chosica.kmz \
+  -v "../backend/Quebradas Chosica.kmz:/seed/Quebradas-Chosica.kmz:ro" \
+  api python -m app.adapters.sqlite.seed
+```
+
+Set `COE_SEED_ON_START=true` only when an operator intentionally wants the
+entrypoint to run the same idempotent seed before starting the API.
+
 ## Seed the context of the COE
 
 The context of the COE — the registry of the trackers, the people, the

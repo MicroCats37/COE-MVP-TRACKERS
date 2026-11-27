@@ -1,0 +1,16 @@
+services:
+  api:
+    build: .
+    env_file:
+      - .env
+    ports:
+      - "${COE_PORT:-8000}:8000"
+    environment:
+      SQLITE_PATH: /app/data/coe.sqlite3
+      COE_SEED_ON_START: "${COE_SEED_ON_START:-false}"
+    volumes:
+      - coe-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  coe-data:
