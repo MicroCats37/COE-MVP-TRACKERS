@@ -1,0 +1,317 @@
+"""The read-only gateway of the telemetry.
+
+The gateway is what the rest of the service asks for: the history of a
+tracker, the last value of a field and the last known position of a tracker.
+It knows the Flux of the queries and the shape of the answers, and it
+answers with the values of the adapter.
+
+The gateway never writes. There is no method that writes a point and there
+is no client that could: the storage of the telemetry belongs to the
+deployment.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+
+from app.adapters.influx.client import FluxExecutor
+from app.adapters.influx.models import (
+    HistoryQuery,
+    HistoryResult,
+    LastValue,
+    TelemetryEvent,
+    TelemetryPoint,
+    TelemetryRow,
+    TrackerPosition,
+)
+from app.adapters.influx.queries import (
+    render_events_history,
+    render_history,
+    render_last_position,
+    render_last_value,
+    render_last_values,
+)
+from app.adapters.influx.results import (
+    map_events,
+    map_last_value,
+    map_last_values,
+    map_points,
+    map_position,
+    map_raw_rows,
+)
+from app.adapters.influx.schema import InfluxSchemaMapping
+from app.errors import InvalidRequestError
+
+__all__ = ["InfluxTelemetryRepository"]
+
+# The identity of a tracker is hexadecimal. The characters that are left
+# after the separators are gone are the ones of an identifier, and nothing
+# else reaches the text of a query.
+_IDENTITY_PATTERN = re.compile(r"^[0-9A-Za-z_.]{1,64}$")
+_FIELD_PATTERN = re.compile(r"^[0-9A-Za-z_.\-]{1,64}$")
+
+
+def _identity(value: str) -> str:
+    """The identity of a tracker, in the shape the telemetry carries.
+
+    The registry of the trackers keeps the identity in upper case and the
+    telemetry carries the tag in lower case, so the identity is folded to
+    lower case before it is compared with the tag of the storage.
+    """
+    cleaned = value.strip().replace("-", "").replace(":", "").lower()
+    if not _IDENTITY_PATTERN.match(cleaned):
+        raise InvalidRequestError("The identity of the tracker is not a valid one.")
+    return cleaned
+
+
+def _field_key(value: str) -> str:
+    """The key of a field of the telemetry."""
+    cleaned = value.strip()
+    if not _FIELD_PATTERN.match(cleaned):
+        raise InvalidRequestError("The key of the field is not a valid one.")
+    return cleaned
+
+
+class InfluxTelemetryRepository:
+    """The reads of the telemetry of InfluxDB."""
+
+    def __init__(
+        self,
+        executor: FluxExecutor,
+        mapping: InfluxSchemaMapping,
+        *,
+        bucket: str,
+        last_value_lookback_hours: int = 168,
+        position_lookback_hours: int = 720,
+        max_limit: int = 1000,
+        max_events: int = 500,
+    ) -> None:
+        self._executor = executor
+        self._mapping = mapping
+        self._bucket = bucket
+        self._last_value_lookback_hours = last_value_lookback_hours
+        self._position_lookback_hours = position_lookback_hours
+        self._max_limit = max_limit
+        self._max_events = max_events
+
+    @property
+    def mapping(self) -> InfluxSchemaMapping:
+        """The names of the schema of the deployment.
+
+        The gateway is the only one that knows them, and the catalog of the
+        descriptors is built with the very same mapping: a descriptor that
+        names another field than the one the storage writes is a descriptor
+        that lies.
+        """
+        return self._mapping
+
+    async def history(self, query: HistoryQuery) -> HistoryResult:
+        """The history of a tracker.
+
+        The pagination is a window of **instants**: the first `limit`
+        instants of the series after `offset`, the oldest first. The events
+        that belong to the window are the ones that happened while it was
+        open, and they keep their structure.
+        """
+        identity = _identity(query.dev_eui)
+        limit = self._limit_of(query.limit)
+        offset = max(query.offset, 0)
+        if query.start >= query.stop:
+            raise InvalidRequestError("The range of the history is empty.")
+
+        fields = tuple(query.fields)
+        telemetry_flux = render_history(
+            self._mapping,
+            bucket=self._bucket,
+            dev_eui=identity,
+            start=query.start,
+            stop=query.stop,
+            fields=fields,
+            limit=limit,
+            offset=offset,
+            mode=query.mode,
+        )
+        telemetry_rows = await self._read(telemetry_flux)
+
+        if query.mode == "raw":
+            window, rows = self._raw_window(telemetry_rows, limit, offset)
+        else:
+            window, rows = self._series_window(telemetry_rows, limit, offset)
+
+        events = await self._events_of(query, identity, window)
+        return HistoryResult(
+            mode=query.mode,
+            points=tuple(window),
+            events=events,
+            rows=rows,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def last_value(self, dev_eui: str, field_key: str) -> LastValue:
+        """The last value of a field of a tracker.
+
+        A field that was not measured in the window of the lookback answers
+        with a null value: the adapter does not answer with a value of the
+        past and pretends that it is the last one.
+        """
+        identity = _identity(dev_eui)
+        field = _field_key(field_key)
+        flux = render_last_value(
+            self._mapping,
+            bucket=self._bucket,
+            dev_eui=identity,
+            field_key=field,
+            lookback_hours=self._last_value_lookback_hours,
+        )
+        rows = await self._read(flux)
+        return map_last_value(rows, self._mapping, field)
+
+    async def last_values(self, dev_eui: str) -> tuple[LastValue, ...]:
+        """The last value of **every** field that the tracker measured.
+
+        The fields are the ones that the deployment writes and the adapter
+        does not name them: a tracker that measured its battery and its
+        position at different instants has two last values and not one.
+        """
+        identity = _identity(dev_eui)
+        flux = render_last_values(
+            self._mapping,
+            bucket=self._bucket,
+            dev_eui=identity,
+            lookback_hours=self._last_value_lookback_hours,
+        )
+        rows = await self._read(flux)
+        return map_last_values(rows, self._mapping)
+
+    async def events(
+        self,
+        dev_eui: str,
+        start: datetime,
+        stop: datetime,
+        *,
+        limit: int = 50,
+    ) -> tuple[TelemetryEvent, ...]:
+        """The structured events of a tracker that happened in a window.
+
+        The events are the ones of the storage of the deployment and they
+        keep their structure: an event is an event with its identity, its
+        name and its type.
+        """
+        identity = _identity(dev_eui)
+        if start >= stop:
+            raise InvalidRequestError("The window of the events is empty.")
+        flux = render_events_history(
+            self._mapping,
+            bucket=self._bucket,
+            dev_eui=identity,
+            start=start,
+            stop=stop,
+            limit=limit,
+        )
+        rows = await self._read(flux)
+        return tuple(sorted(map_events(rows, self._mapping), key=lambda event: event.at))
+
+    async def last_position(self, dev_eui: str) -> TrackerPosition | None:
+        """The last known position of a tracker, or nothing.
+
+        The position is the last instant that carried the two coordinates.
+        A tracker that never reported one has no position, and the answer is
+        nothing at all instead of a position that no one measured.
+        """
+        identity = _identity(dev_eui)
+        flux = render_last_position(
+            self._mapping,
+            bucket=self._bucket,
+            dev_eui=identity,
+            lookback_hours=self._position_lookback_hours,
+        )
+        rows = await self._read(flux)
+        return map_position(rows, self._mapping, identity)
+
+    async def _read(self, flux: str) -> list[dict[str, object]]:
+        """Runs the query and answers with the columns of the rows."""
+        rows = await self._executor.query(flux)
+        return [row.values for row in rows]
+
+    def _limit_of(self, limit: int) -> int:
+        """The limit of the query, inside the boundary of the service."""
+        if limit < 1:
+            raise InvalidRequestError("The limit of the history is not a valid one.")
+        if limit > self._max_limit:
+            raise InvalidRequestError(
+                f"The limit of the history cannot be greater than {self._max_limit}."
+            )
+        return limit
+
+    def _series_window(
+        self,
+        telemetry_rows: list[dict[str, object]],
+        limit: int,
+        offset: int,
+    ) -> tuple[list[TelemetryPoint], tuple[TelemetryRow, ...]]:
+        """The window of the history, as a series of instants."""
+        points = sorted(map_points(telemetry_rows, self._mapping), key=lambda point: point.at)
+        return points[offset : offset + limit], ()
+
+    def _raw_window(
+        self,
+        telemetry_rows: list[dict[str, object]],
+        limit: int,
+        offset: int,
+    ) -> tuple[list[TelemetryPoint], tuple[TelemetryRow, ...]]:
+        """The window of the history, as the rows of the storage."""
+        rows = sorted(map_raw_rows(telemetry_rows, self._mapping), key=lambda row: row.at)
+        instants = sorted({row.at for row in rows})
+        window = instants[offset : offset + limit]
+        selected = set(window)
+        kept = tuple(row for row in rows if row.at in selected)
+        return [self._point_of(instant) for instant in window], kept
+
+    async def _events_of(
+        self,
+        query: HistoryQuery,
+        identity: str,
+        window: list[TelemetryPoint],
+    ) -> tuple[TelemetryEvent, ...]:
+        """The events that happened while the window was open.
+
+        The events are read for the span of the window and not for the range
+        of the request: a range that holds more events than the service
+        reads would hide the events of the window among the events of the
+        rest of the range.
+
+        A window without instants has no events: the events of the range are
+        not shown next to a window that does not exist.
+
+        The range of the events is **never empty**: a window of a single
+        instant spans nothing, and the storage refuses a range that starts
+        where it stops. The upper bound is widened by a second and the
+        events that fall outside of the window are dropped afterwards, so
+        the answer of the window is the same one in both cases.
+        """
+        if not query.include_events or not window:
+            return ()
+        first = window[0].at
+        last = window[-1].at
+        flux = render_events_history(
+            self._mapping,
+            bucket=self._bucket,
+            dev_eui=identity,
+            start=first,
+            stop=last if last > first else last + timedelta(seconds=1),
+            limit=self._max_events,
+        )
+        rows = await self._read(flux)
+        events = [
+            event
+            for event in sorted(map_events(rows, self._mapping), key=lambda event: event.at)
+            if first <= event.at <= last
+        ]
+        return tuple(events[-self._max_events :])
+
+    @staticmethod
+    def _point_of(instant: datetime) -> TelemetryPoint:
+        """A point of the window that carries nothing but its instant."""
+        return TelemetryPoint(at=instant)

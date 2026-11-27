@@ -1,0 +1,60 @@
+[
+  {
+    "result": "_result",
+    "table": 0,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:12:00Z",
+    "_measurement": "Geolocalizadores_Eventos",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)",
+    "eventType": "sos",
+    "event_id": 7.0,
+    "latitude": -12.0907,
+    "longitude": -77.04742,
+    "battery": 84.0,
+    "is_gateway_location": 0.0
+  },
+  {
+    "result": "_result",
+    "table": 0,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:18:00Z",
+    "_measurement": "Geolocalizadores_Eventos",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)",
+    "eventType": "press_once",
+    "event_id": 8.0,
+    "latitude": -12.09068,
+    "longitude": -77.04741,
+    "battery": 84.0,
+    "is_gateway_location": 0.0
+  },
+  {
+    "result": "_result",
+    "table": 1,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:12:00Z",
+    "_measurement": "Geolocalizadores_Eventos",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)",
+    "eventType": "sos",
+    "event_name": "SOS event.",
+    "event_type": "sos"
+  },
+  {
+    "result": "_result",
+    "table": 1,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:18:00Z",
+    "_measurement": "Geolocalizadores_Eventos",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)",
+    "eventType": "press_once",
+    "event_name": "Press once event.",
+    "event_type": "press_once"
+  }
+]

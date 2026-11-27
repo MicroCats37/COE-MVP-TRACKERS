@@ -1,0 +1,27 @@
+# Entorno virtual que crea uv
+.venv/
+
+# Configuracion local: solo se versiona .env.example
+.env
+.env.*
+!.env.example
+
+# Compilados de Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Cachés de las herramientas
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Base de datos local del contexto COE
+data/
+*.sqlite3
+*.sqlite3-journal
+*.db

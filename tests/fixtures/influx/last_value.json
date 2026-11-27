@@ -1,0 +1,24 @@
+[
+  {
+    "result": "_result",
+    "table": 0,
+    "_start": "2026-11-20T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:20:00Z",
+    "_value": 84.0,
+    "_field": "battery",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011"
+  },
+  {
+    "result": "_result",
+    "table": 1,
+    "_start": "2026-11-20T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T09:50:00Z",
+    "_value": 85.0,
+    "_field": "battery",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011"
+  }
+]

@@ -1,0 +1,86 @@
+[
+  {
+    "result": "_result",
+    "table": 0,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:00:00Z",
+    "_value": -12.09074,
+    "_field": "latitude",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)"
+  },
+  {
+    "result": "_result",
+    "table": 0,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:00:00Z",
+    "_value": -77.04749,
+    "_field": "longitude",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)"
+  },
+  {
+    "result": "_result",
+    "table": 1,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:10:00Z",
+    "_value": -12.09066,
+    "_field": "latitude",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)"
+  },
+  {
+    "result": "_result",
+    "table": 1,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:10:00Z",
+    "_value": -77.0474,
+    "_field": "longitude",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)"
+  },
+  {
+    "result": "_result",
+    "table": 2,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:20:00Z",
+    "_value": -12.09066,
+    "_field": "latitude",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)"
+  },
+  {
+    "result": "_result",
+    "table": 2,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:20:00Z",
+    "_value": -77.0474,
+    "_field": "longitude",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)"
+  },
+  {
+    "result": "_result",
+    "table": 3,
+    "_start": "2026-11-27T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T10:20:00Z",
+    "_value": "cached",
+    "_field": "data_status",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011",
+    "deviceName": "COE T-1000 A (1)"
+  }
+]
