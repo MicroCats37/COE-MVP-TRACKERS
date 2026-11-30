@@ -776,7 +776,7 @@ The message **never invents** a position and never invents a geofence.
 
 | Field | What it holds |
 | ----- | ------------- |
-| `savedAt` | the instant of the persistence that the deployment confirmed |
+| `savedAt` | the instant of the persistence that the deployment confirmed. The service also accepts Node-RED's `saved_at` alias. |
 | `lastValues` | the last values of the storage, with the same shape that `GET .../last-values` answers with |
 | `lastPosition` | the last known position, or `null` when the tracker has none. `devEui` is **lower case** — it comes from the telemetry |
 

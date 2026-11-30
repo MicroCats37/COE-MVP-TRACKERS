@@ -130,6 +130,13 @@ def test_a_confirmation_is_read_with_its_identity_and_its_instant() -> None:
     assert confirmation.measurements == ("Geolocalizadores_LoRa",)
 
 
+def test_a_confirmation_accepts_the_snake_case_instant_of_node_red() -> None:
+    """The deployed flow publishes its persistence instant in snake case."""
+    confirmation = parse_confirmation(_payload(savedAt=None, saved_at=SAVED_AT))
+
+    assert confirmation.saved_at == datetime(2026, 11, 27, 10, 12, 30, tzinfo=UTC)
+
+
 def test_the_identity_of_the_confirmation_is_normalized() -> None:
     """The identity is the same whatever the case it arrives in."""
     confirmation = parse_confirmation(_payload(devEui="aa-bb-cc-dd-ee-ff-00-11"))

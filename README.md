@@ -190,6 +190,8 @@ stops.
    of the tracker is read from the level that the wildcard marks.
 2. The **payload** is read: a confirmation carries `event: "data_saved"`,
    `status: "success"`, `devEui`, `deviceName`, `measurements` and `savedAt`.
+   The deployed Node-RED flow may send the instant as `saved_at`, which the
+   service accepts as an alias.
    A payload that describes another message, a persistence that **failed**, a
    payload that is not a JSON document or one that carries no identity is
    **refused**.

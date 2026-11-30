@@ -89,7 +89,10 @@ def parse_confirmation(payload: bytes | str) -> Confirmation:
     if not isinstance(dev_eui, str) or not dev_eui.strip():
         raise InvalidConfirmation("the confirmation carries no devEui")
 
-    saved_at = _instant_of(document.get("savedAt"))
+    # Node-RED currently publishes snake_case while the documented wire
+    # contract uses camelCase. Accept both so a saved telemetry point reaches
+    # the realtime channel during the migration.
+    saved_at = _instant_of(document.get("savedAt")) or _instant_of(document.get("saved_at"))
     if saved_at is None:
         raise InvalidConfirmation("the confirmation carries no instant of the persistence")
 
