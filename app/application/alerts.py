@@ -28,6 +28,7 @@ from app.adapters.database.models import AlertEvent
 from app.adapters.influx.models import TrackerPosition
 from app.adapters.influx.repository import InfluxTelemetryRepository
 from app.application.geofences import point_in_geometry
+from app.application.incidents import IncidentService
 from app.errors import InvalidRequestError, UpstreamUnavailableError
 from app.instants import iso_instant
 
@@ -113,17 +114,26 @@ class AlertPublisher(Protocol):
 
 
 class AlertService:
-    """The registration of the alerts of the COE."""
+    """The registration of the alerts of the COE.
+
+    The service owns the **whole** life of an alert: it is persisted, it is
+    published and it is grouped into the incident it belongs to. The
+    grouping lives here and not in the caller because the invariant belongs
+    here too: **every alert that was persisted belongs to an incident**.
+    """
 
     def __init__(
         self,
         database: Database,
         telemetry: InfluxTelemetryRepository,
         publisher: AlertPublisher,
+        *,
+        incidents: IncidentService | None = None,
     ) -> None:
         self._database = database
         self._telemetry = telemetry
         self._publisher = publisher
+        self._incidents = incidents
 
     async def register(self, alert: AlertInput, *, now: datetime | None = None) -> RegisteredAlert:
         """Registers an alert: it is persisted and then published.
@@ -132,6 +142,11 @@ class AlertService:
         database **before** it travels to the clients of the channel, so a
         process that dies in between loses the publication and not the
         history.
+
+        The incident that the alert belongs to is registered **after** the
+        publication of the alert: the raw fact travels first and the
+        grouping of the facts travels with it, so a client that reads the
+        channel in order sees the alert and then the incident it produced.
         """
         moment = now or datetime.now(UTC)
         _refuse_a_half_position(alert)
@@ -161,6 +176,21 @@ class AlertService:
             )
 
         await self._publisher.publish(registered)
+
+        if self._incidents is not None:
+            await self._incidents.register(
+                dev_eui=persisted.dev_eui,
+                event_type=persisted.event_type,
+                occurred_at=persisted.occurred_at,
+                alert=_evidence_of(registered),
+                tracker_id=persisted.tracker_id,
+                severity=persisted.severity,
+                message=persisted.message,
+                latitude=persisted.latitude,
+                longitude=persisted.longitude,
+                geofence_id=persisted.geofence_id,
+            )
+
         return registered
 
     async def _match(self, context: CoeContext, alert: AlertInput) -> GeofenceMatch | None:
@@ -222,6 +252,28 @@ class AlertService:
             return alert.tracker_id
         tracker = await context.trackers.get_by_dev_eui(alert.dev_eui)
         return None if tracker is None else tracker.id
+
+
+def _evidence_of(registered: RegisteredAlert) -> dict[str, Any]:
+    """The alert as the evidence of the incident it belongs to.
+
+    The evidence carries what the operator reads about the report: its
+    identity, its instant, its severity and its position. The absence is
+    explicit: a report without a position carries a null latitude and a
+    null longitude.
+    """
+    alert = registered.alert
+    return {
+        "id": alert.id,
+        "devEui": alert.dev_eui,
+        "eventType": alert.event_type,
+        "severity": alert.severity,
+        "message": alert.message,
+        "occurredAt": iso_instant(alert.occurred_at),
+        "latitude": alert.latitude,
+        "longitude": alert.longitude,
+        "geofenceId": alert.geofence_id,
+    }
 
 
 def _refuse_a_half_position(alert: AlertInput) -> None:

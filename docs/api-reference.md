@@ -107,8 +107,9 @@ Every route is a `GET`. The prefix `/api/v1` is `API_PREFIX` and may be empty.
 | `GET /api/v1/trackers/{dev_eui}/last-values` | The last values of several fields | InfluxDB |
 | `GET /api/v1/descriptors` | The catalog of the fields of the schema of the telemetry | The configuration of the deployment |
 | `GET /api/v1/alerts` | The history of the alerts | PostgreSQL |
+| `GET /api/v1/incidents` | The history of the **incidents** — the grouped alerts | PostgreSQL |
 | `GET /api/v1/geofences` | The geofences with their geometry | PostgreSQL |
-| `WS /api/v1/ws/alerts` | The live alerts and the refreshes of the trackers | [not in OpenAPI](#the-websocket-channel) |
+| `WS /api/v1/ws/alerts` | The live alerts, the incidents and the refreshes of the trackers | [not in OpenAPI](#the-websocket-channel) |
 
 ## HTTP routes
 
@@ -546,6 +547,96 @@ curl -s "http://127.0.0.1:8000/api/v1/alerts?devEui=AABBCCDDEEFF0011&limit=10"
 in snake case is refused: the name is `devEui`) and for a `limit` outside of
 `1…500`.
 
+### `GET /api/v1/incidents`
+
+The history of the **incidents** — the grouped alerts — the most recent first.
+
+An incident is not an alert. A tracker that presses the SOS button keeps
+reporting it every minute, and the deployment persists an alert for every one
+of those reports. The operator does not face three emergencies: the operator
+faces **one** emergency that was reported three times. The incident is that
+one emergency, and it **carries** the alerts that describe it.
+
+| Parameter | Where | Type | Default | Bounds |
+| --------- | ----- | ---- | ------- | ------ |
+| `devEui` | query | string | every tracker | the identity of the tracker. **The name of this parameter is camelCase** |
+| `limit` | query | integer | `100` | `≥ 1` and `≤ 500` |
+| `status` | query | string | `all` | `all`, `open` or `closed` |
+
+```bash
+curl -s "http://127.0.0.1:8000/api/v1/incidents?status=open"
+```
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": 1,
+      "devEui": "AABBCCDDEEFF0011",
+      "trackerId": 1,
+      "eventType": "sos",
+      "severity": "critical",
+      "message": "SOS event.",
+      "status": "open",
+      "occurrences": 3,
+      "confirmed": true,
+      "firstOccurredAt": "2026-11-27T10:12:00.000Z",
+      "lastOccurredAt": "2026-11-27T10:14:00.000Z",
+      "confirmedAt": "2026-11-27T10:14:00.000Z",
+      "closedAt": null,
+      "latitude": -12.0899,
+      "longitude": -76.9932,
+      "geofenceId": null,
+      "alerts": [
+        {
+          "id": 1,
+          "devEui": "AABBCCDDEEFF0011",
+          "eventType": "sos",
+          "severity": "critical",
+          "message": "SOS event.",
+          "occurredAt": "2026-11-27T10:12:00.000Z",
+          "latitude": -12.0907,
+          "longitude": -77.04742,
+          "geofenceId": null
+        }
+      ],
+      "data": null
+    }
+  ]
+}
+```
+
+| Field | What it holds |
+| ----- | ------------- |
+| `status` | `open` while the alarm is still reported, `closed` when it stopped |
+| `occurrences` | how many reports the incident holds. **There is no maximum**: an alarm that never stops is one incident that keeps growing |
+| `confirmed` | `true` when the incident reached the threshold of the configuration. The threshold tells a sustained emergency from a single report |
+| `firstOccurredAt`, `lastOccurredAt` | the span of the incident |
+| `confirmedAt` | the instant the incident reached the threshold, `null` while it did not |
+| `closedAt` | the instant the incident was closed, `null` while it is open |
+| `latitude`, `longitude` | the position of the **last** report — where the subject is now. `null` when no report carried coordinates |
+| `alerts` | the evidence of the incident: the reports that describe it, in the order they happened |
+
+**The grouping rule**:
+
+- the incident opens with the **first** report of its kind. A single SOS that
+  is never repeated is still an emergency that the operator sees;
+- the reports of the same tracker and of the same kind of event that arrive
+  inside the **window** (`INCIDENT_WINDOW_SECONDS`, 300 s by default) belong to
+  the same incident;
+- the incident is **confirmed** at the threshold (`INCIDENT_CONFIRMATION_THRESHOLD`,
+  3 by default);
+- the incident is **closed** when the next report of the tracker arrives
+  **without** the alarm. The tracker reports every minute, so the silence of
+  the alarm is told by the reports that arrive without it.
+
+The alerts are **not** lost: `GET /api/v1/alerts` still answers with the raw
+trail, and the incident carries its own evidence.
+
+**Failures**: `422` for a parameter that the route does not declare and for a
+`status` that is not one of `all`, `open` or `closed`.
+
 ### `GET /api/v1/geofences`
 
 The geofences of the COE with the geometry they carry. The geometry travels as
@@ -592,6 +683,7 @@ refuses it.
 | `GET /api/v1/trackers/{dev_eui}/last-value` | `field` |
 | `GET /api/v1/trackers/{dev_eui}/last-values` | `field` |
 | `GET /api/v1/alerts` | `devEui`, `limit` |
+| `GET /api/v1/incidents` | `devEui`, `limit`, `status` |
 
 The other routes — `/health`, `/trackers`, `/trackers/{dev_eui}`,
 `/descriptors`, `/geofences` — **ignore** the parameters they do not declare.
@@ -680,12 +772,13 @@ behalf and it does not resume anything.
 
 ### The messages
 
-There are exactly **two** kinds of message and the `type` field tells them
-apart:
+There are **three** kinds of message and the `type` field tells them apart:
 
 | `type` | When it is published | What it carries |
 | ------ | -------------------- | --------------- |
 | `alert.created` | an alert was registered and persisted | the alert, with the context that the registration resolved |
+| `incident.opened` | an alert opened an incident that did not exist | the incident, with the alerts that describe it |
+| `incident.updated` | an alert grew an incident that was already open | the incident, with the alerts that describe it |
 | `tracker.refreshed` | the deployment confirmed a persistence of the telemetry (a confirmation of MQTT) | the state of the tracker, as it was read from the storage |
 
 Ignore a `type` that you do not know: the channel may carry more kinds later.
@@ -783,6 +876,60 @@ The message **never invents** a position and never invents a geofence.
 The message **never invents** a value: a tracker whose position is unknown
 carries a null position.
 
+#### `incident.opened` and `incident.updated`
+
+The incident is the **fact** that the operator acts upon. The type tells the
+two apart: `incident.opened` is the incident that a report opened and
+`incident.updated` is the incident that grew with another report.
+
+A report that repeats opens an **update** of the incident and not a second
+emergency: the console sees one fact that grows, and not a list of facts that
+are the same one.
+
+```json
+{
+  "type": "incident.opened",
+  "incident": {
+    "id": 1,
+    "devEui": "AABBCCDDEEFF0011",
+    "trackerId": 1,
+    "eventType": "sos",
+    "severity": "critical",
+    "message": "SOS event.",
+    "status": "open",
+    "occurrences": 1,
+    "confirmed": false,
+    "firstOccurredAt": "2026-11-27T10:12:00.000Z",
+    "lastOccurredAt": "2026-11-27T10:12:00.000Z",
+    "confirmedAt": null,
+    "closedAt": null,
+    "latitude": -12.0907,
+    "longitude": -77.04742,
+    "geofenceId": null,
+    "alerts": [
+      {
+        "id": 1,
+        "devEui": "AABBCCDDEEFF0011",
+        "eventType": "sos",
+        "severity": "critical",
+        "message": "SOS event.",
+        "occurredAt": "2026-11-27T10:12:00.000Z",
+        "latitude": -12.0907,
+        "longitude": -77.04742,
+        "geofenceId": null
+      }
+    ]
+  }
+}
+```
+
+The incident carries the same shape that `GET /api/v1/incidents` answers
+with, and its `alerts` are the evidence of the incident.
+
+**The order of the messages**: the raw alert travels first and the incident
+of it travels with it. A client that reads the channel in order sees
+`alert.created` and then the `incident.*` that the alert produced.
+
 ### The authentication of the channel
 
 **The service does not authenticate the channel, and it does not authenticate
@@ -814,9 +961,10 @@ Consequences:
   lower case. Compare the identities **case-insensitively**.
 - The path and the query accept any case and any `-`/`:`: `AABBCCDDEEFF0011`,
   `aabbccddeeff0011` and `AABB-CCDDEEFF0011` are the same tracker.
-- The **name of the query parameter** is `devEui` on `/alerts` (camelCase) and
-  `dev_eui` in the path of the routes of the trackers (snake case). The
-  whitelist refuses the other spelling with a `422`.
+- The **name of the query parameter** is `devEui` on `/alerts` and on
+  `/incidents` (camelCase) and `dev_eui` in the path of the routes of the
+  trackers (snake case). The whitelist refuses the other spelling with a
+  `422`.
 
 ### The instants
 

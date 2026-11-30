@@ -182,6 +182,17 @@ class Settings(BaseSettings):
     # that holds the events that it may have produced.
     mqtt_confirmation_event_window_seconds: int = Field(default=300, ge=1, le=86400)
 
+    # --- The grouping of the alerts into incidents. ---
+    # The window, in seconds, that holds the reports of the same incident: a
+    # report that arrives inside the window continues the incident that is
+    # open and a report that arrives outside it opens another one. The window
+    # is the time the operator is given to react, not a gap that separates
+    # two emergencies.
+    incident_window_seconds: int = Field(default=300, ge=1, le=86400)
+    # The number of reports that confirm an incident: an incident that
+    # reaches it is a sustained emergency and not a single report.
+    incident_confirmation_threshold: int = Field(default=3, ge=1, le=100)
+
     @field_validator("api_prefix")
     @classmethod
     def _normalize_api_prefix(cls, value: str) -> str:

@@ -38,11 +38,13 @@ from app.api.alerts import router as alerts_router
 from app.api.descriptors import router as descriptors_router
 from app.api.geofences import router as geofences_router
 from app.api.health import router as health_router
+from app.api.incidents import router as incidents_router
 from app.api.realtime import AlertConnectionManager
 from app.api.realtime import router as realtime_router
 from app.api.trackers import router as trackers_router
 from app.application.alerts import AlertService
 from app.application.confirmations import ConfirmationService
+from app.application.incidents import IncidentService
 from app.config import Settings, get_settings
 from app.errors import CoeError
 from app.presentation.envelope import failure_envelope
@@ -69,6 +71,7 @@ _DOMAIN_ROUTERS = (
     trackers_router,
     descriptors_router,
     alerts_router,
+    incidents_router,
     geofences_router,
     realtime_router,
 )
@@ -117,10 +120,17 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
     database: Database = application.state.database
     await database.create_schema()
 
+    application.state.incident_service = IncidentService(
+        database,
+        application.state.realtime,
+        window_seconds=settings.incident_window_seconds,
+        confirmation_threshold=settings.incident_confirmation_threshold,
+    )
     application.state.alert_service = AlertService(
         database,
         application.state.telemetry,
         application.state.realtime,
+        incidents=application.state.incident_service,
     )
     application.state.confirmation_service = ConfirmationService(
         database,

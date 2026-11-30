@@ -397,6 +397,35 @@ async def test_the_history_of_the_alerts_refuses_a_parameter_that_it_does_not_de
     assert response.json()["error"]["details"]["unknown"] == ["order"]
 
 
+async def test_the_incidents_answer_with_an_empty_array(
+    client: AsyncClient,
+) -> None:
+    """The route of the incidents answers with an array and not with nothing."""
+    response = await client.get("/api/v1/incidents")
+
+    assert response.status_code == 200
+    assert response.json()["data"] == []
+
+
+async def test_the_incidents_refuse_a_status_that_does_not_exist(
+    client: AsyncClient,
+) -> None:
+    """The status of the incidents is one of the three that exist."""
+    response = await client.get("/api/v1/incidents", params={"status": "unknown"})
+
+    assert response.status_code == 422
+
+
+async def test_the_incidents_refuse_a_parameter_that_it_does_not_declare(
+    client: AsyncClient,
+) -> None:
+    """The whitelist of the route of the incidents is written per route."""
+    response = await client.get("/api/v1/incidents", params={"order": "desc"})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["details"]["unknown"] == ["order"]
+
+
 async def test_the_geofences_answer_with_their_geometry(client: AsyncClient) -> None:
     """The geometry of a geofence travels as it is stored."""
     response = await client.get("/api/v1/geofences")

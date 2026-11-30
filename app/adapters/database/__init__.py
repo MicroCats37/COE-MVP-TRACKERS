@@ -28,6 +28,7 @@ from app.adapters.database.models import (
     Base,
     ConfirmationReceipt,
     Geofence,
+    Incident,
     Person,
     Tracker,
     TrackerAssignment,
@@ -40,6 +41,7 @@ from app.adapters.database.repositories import (
     AssignmentRepository,
     ConfirmationRepository,
     GeofenceRepository,
+    IncidentRepository,
     PersonRepository,
     TrackerRepository,
 )
@@ -56,6 +58,8 @@ __all__ = [
     "Geofence",
     "GeofenceImport",
     "GeofenceRepository",
+    "Incident",
+    "IncidentRepository",
     "ImportedGeofence",
     "KmzImportError",
     "Person",
@@ -76,7 +80,7 @@ __all__ = [
 
 @dataclass(frozen=True)
 class CoeContext:
-    """The six repositories of the context, over one session.
+    """The seven repositories of the context, over one session.
 
     The context is read and written through a session that lives as long as
     the request does, so the group is built per request and never shared
@@ -88,6 +92,7 @@ class CoeContext:
     assignments: AssignmentRepository
     geofences: GeofenceRepository
     alerts: AlertRepository
+    incidents: IncidentRepository
     confirmations: ConfirmationRepository
 
     @classmethod
@@ -99,5 +104,6 @@ class CoeContext:
             assignments=AssignmentRepository(session),
             geofences=GeofenceRepository(session),
             alerts=AlertRepository(session),
+            incidents=IncidentRepository(session),
             confirmations=ConfirmationRepository(session),
         )

@@ -23,6 +23,7 @@ from app.adapters.database.models import (
     AlertEvent,
     ConfirmationReceipt,
     Geofence,
+    Incident,
     Person,
     Tracker,
     TrackerAssignment,
@@ -36,9 +37,16 @@ __all__ = [
     "AssignmentRepository",
     "ConfirmationRepository",
     "GeofenceRepository",
+    "IncidentRepository",
     "PersonRepository",
     "TrackerRepository",
 ]
+
+# The status of an incident that is still happening.
+INCIDENT_STATUS_OPEN = "open"
+
+# The status of an incident whose reports stopped.
+INCIDENT_STATUS_CLOSED = "closed"
 
 
 class TrackerRepository:
@@ -454,6 +462,218 @@ class AlertRepository:
             )
         )
         return result.first()
+
+
+class IncidentRepository:
+    """The incidents of the COE and the alerts that describe them."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        dev_eui: str,
+        event_type: str,
+        *,
+        occurred_at: datetime,
+        alert: dict[str, Any],
+        tracker_id: int | None = None,
+        severity: str | None = None,
+        message: str | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
+        geofence_id: int | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> Incident:
+        """Opens an incident with its first report.
+
+        The coordinates travel together: half a position is refused before
+        the write, exactly as in the alerts.
+        """
+        if (latitude is None) != (longitude is None):
+            raise InvalidRequestError(
+                "An incident carries a latitude and a longitude, or neither of them."
+            )
+        incident = Incident(
+            dev_eui=normalize_dev_eui(dev_eui),
+            event_type=event_type,
+            tracker_id=tracker_id,
+            severity=severity,
+            message=message,
+            status=INCIDENT_STATUS_OPEN,
+            occurrences=1,
+            first_occurred_at=occurred_at,
+            last_occurred_at=occurred_at,
+            latitude=latitude,
+            longitude=longitude,
+            geofence_id=geofence_id,
+            alerts=[alert],
+            data=data,
+        )
+        self._session.add(incident)
+        await self._session.commit()
+        await self._session.refresh(incident)
+        return incident
+
+    async def find_open(self, dev_eui: str, event_type: str) -> Incident | None:
+        """The open incident of a tracker for a kind of event, or nothing.
+
+        The identity is normalized before the comparison, so the incident is
+        found with the identity in any shape it is written in.
+        """
+        result = await self._session.scalars(
+            select(Incident).where(
+                Incident.dev_eui == normalize_dev_eui(dev_eui),
+                Incident.event_type == event_type,
+                Incident.closed_at.is_(None),
+            )
+        )
+        return result.first()
+
+    async def record_occurrence(
+        self,
+        incident: Incident,
+        *,
+        occurred_at: datetime,
+        alert: dict[str, Any],
+        severity: str | None = None,
+        message: str | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
+        geofence_id: int | None = None,
+    ) -> Incident:
+        """Counts one more report of the incident and adds its evidence.
+
+        The **last** report is the one that counts: the position of the
+        incident is the position of the most recent report, because that is
+        where the subject is now.
+        """
+        if (latitude is None) != (longitude is None):
+            raise InvalidRequestError(
+                "An incident carries a latitude and a longitude, or neither of them."
+            )
+        evidence = list(incident.alerts or [])
+        evidence.append(alert)
+        incident.alerts = evidence
+        incident.occurrences = len(evidence)
+        incident.last_occurred_at = occurred_at
+        if severity is not None:
+            incident.severity = severity
+        if message is not None:
+            incident.message = message
+        if latitude is not None and longitude is not None:
+            incident.latitude = latitude
+            incident.longitude = longitude
+        if geofence_id is not None:
+            incident.geofence_id = geofence_id
+        await self._session.commit()
+        await self._session.refresh(incident)
+        return incident
+
+    async def confirm(self, incident: Incident, *, at: datetime) -> Incident:
+        """Marks the incident as confirmed."""
+        incident.confirmed_at = at
+        await self._session.commit()
+        await self._session.refresh(incident)
+        return incident
+
+    async def close(self, incident: Incident, *, at: datetime) -> Incident:
+        """Closes the incident."""
+        incident.closed_at = at
+        incident.status = INCIDENT_STATUS_CLOSED
+        await self._session.commit()
+        await self._session.refresh(incident)
+        return incident
+
+    async def close_stale(
+        self,
+        *,
+        before: datetime,
+        event_type: str | None = None,
+        dev_eui: str | None = None,
+    ) -> list[Incident]:
+        """Closes the incidents whose last report is older than a moment.
+
+        An incident that is not reported any more is closed: the operator
+        reads the history of the emergencies that are over instead of a list
+        of emergencies that never end.
+        """
+        statement = select(Incident).where(
+            Incident.closed_at.is_(None),
+            Incident.last_occurred_at < before,
+        )
+        if event_type is not None:
+            statement = statement.where(Incident.event_type == event_type)
+        if dev_eui is not None:
+            statement = statement.where(Incident.dev_eui == normalize_dev_eui(dev_eui))
+        result = await self._session.scalars(statement)
+        stale = list(result.all())
+        for incident in stale:
+            incident.closed_at = before
+            incident.status = INCIDENT_STATUS_CLOSED
+        await self._session.commit()
+        return stale
+
+    async def get_by_id(self, incident_id: int) -> Incident | None:
+        """An incident by its identifier, or nothing when it does not exist."""
+        return await self._session.get(Incident, incident_id)
+
+    async def list_recent(
+        self,
+        *,
+        limit: int = 100,
+        status: str = "all",
+    ) -> list[Incident]:
+        """The incidents of the COE, the most recent first."""
+        statement = select(Incident)
+        if status == "open":
+            statement = statement.where(Incident.closed_at.is_(None))
+        elif status == "closed":
+            statement = statement.where(Incident.closed_at.is_not(None))
+        result = await self._session.scalars(
+            statement.order_by(Incident.last_occurred_at.desc(), Incident.id.desc()).limit(limit)
+        )
+        return list(result.all())
+
+    async def list_by_dev_eui(
+        self,
+        dev_eui: str,
+        *,
+        limit: int = 100,
+        status: str = "all",
+    ) -> list[Incident]:
+        """The incidents of one tracker, the most recent first."""
+        statement = select(Incident).where(Incident.dev_eui == normalize_dev_eui(dev_eui))
+        if status == "open":
+            statement = statement.where(Incident.closed_at.is_(None))
+        elif status == "closed":
+            statement = statement.where(Incident.closed_at.is_not(None))
+        result = await self._session.scalars(
+            statement.order_by(Incident.last_occurred_at.desc(), Incident.id.desc()).limit(limit)
+        )
+        return list(result.all())
+
+    async def list_open(self, *, limit: int = 100) -> list[Incident]:
+        """The open incidents of the COE, the most recent first."""
+        result = await self._session.scalars(
+            select(Incident)
+            .where(Incident.closed_at.is_(None))
+            .order_by(Incident.last_occurred_at.desc(), Incident.id.desc())
+            .limit(limit)
+        )
+        return list(result.all())
+
+    async def list_open_by_dev_eui(self, dev_eui: str) -> list[Incident]:
+        """The open incidents of one tracker, whatever their kind of event."""
+        result = await self._session.scalars(
+            select(Incident)
+            .where(
+                Incident.dev_eui == normalize_dev_eui(dev_eui),
+                Incident.closed_at.is_(None),
+            )
+            .order_by(Incident.last_occurred_at.desc(), Incident.id.desc())
+        )
+        return list(result.all())
 
 
 class ConfirmationRepository:

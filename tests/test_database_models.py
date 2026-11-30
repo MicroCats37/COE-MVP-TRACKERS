@@ -37,6 +37,7 @@ async def test_the_tables_of_the_context_exist() -> None:
         "tracker_assignments",
         "geofences",
         "alerts",
+        "incidents",
         "confirmation_receipts",
     }
 

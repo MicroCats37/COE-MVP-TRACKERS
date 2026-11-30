@@ -38,6 +38,7 @@ from app.application.confirmations import (
     Outcome,
     TrackerRefresh,
 )
+from app.application.incidents import IncidentService, RegisteredIncident
 from app.config import Settings
 from app.factory import create_app
 from tests.influx_support import FakeInflux, load_fixture
@@ -69,6 +70,7 @@ class FakePublisher:
     def __init__(self) -> None:
         self.alerts: list[RegisteredAlert] = []
         self.refreshes: list[TrackerRefresh] = []
+        self.incidents: list[RegisteredIncident] = []
 
     async def publish(self, alert: RegisteredAlert) -> None:
         """Records the alert that was persisted."""
@@ -77,6 +79,10 @@ class FakePublisher:
     async def publish_tracker_refresh(self, refresh: TrackerRefresh) -> None:
         """Records the refresh of the tracker."""
         self.refreshes.append(refresh)
+
+    async def publish_incident(self, incident: RegisteredIncident) -> None:
+        """Records the incident that was persisted."""
+        self.incidents.append(incident)
 
 
 def _payload(**overrides: Any) -> bytes:
@@ -108,12 +114,14 @@ def _service(
     publisher: FakePublisher,
 ) -> ConfirmationService:
     """The service of the confirmations, over the fixtures of the storage."""
+    incidents = IncidentService(database, publisher)
     return ConfirmationService(
         database,
         telemetry,
-        AlertService(database, telemetry, publisher),
+        AlertService(database, telemetry, publisher, incidents=incidents),
         publisher,
         topic="trackers/+/data/saved",
+        incidents=incidents,
     )
 
 
@@ -273,6 +281,43 @@ async def test_a_confirmation_of_a_routine_persistence_registers_no_alert(
     assert outcome.accepted is True
     assert len(publisher.refreshes) == 1
     assert publisher.alerts == []
+
+
+async def test_the_reports_of_an_alarm_are_one_incident(database: Database) -> None:
+    """The confirmation of the persistence opens the incident of the alarm."""
+    await _seed_tracker(database)
+    publisher = FakePublisher()
+    service = _service(database, _telemetry(), publisher)
+
+    await service.handle(TOPIC, _payload())
+
+    assert len(publisher.incidents) == 1
+    incident = publisher.incidents[0]
+    assert incident.opened is True
+    assert incident.incident.event_type == "sos"
+    assert incident.incident.occurrences == 1
+
+
+async def test_a_report_without_the_alarm_closes_the_incident(
+    database: Database,
+) -> None:
+    """The tracker reports every minute: the silence of the alarm closes it.
+
+    The confirmation of a routine persistence carries no alarm, and that is
+    the news that the emergency of the tracker is over.
+    """
+    await _seed_tracker(database)
+    publisher = FakePublisher()
+    service = _service(database, _telemetry(), publisher)
+    await service.handle(TOPIC, _payload())
+
+    # The next cycle of the tracker reports no alarm.
+    routine = _service(database, _telemetry("events_without_alert"), publisher)
+    await routine.handle(TOPIC, _payload(savedAt="2026-11-27T10:18:30Z"))
+
+    closed = [item for item in publisher.incidents if item.incident.closed_at is not None]
+    assert len(closed) == 1
+    assert closed[0].incident.status == "closed"
 
 
 async def test_a_confirmation_that_arrives_twice_is_not_published_twice(

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -255,3 +255,74 @@ async def test_the_message_of_an_alert_without_a_position_invents_nothing(
     assert alert["lastKnownPosition"]["latitude"] == -12.09066
     assert alert["lastKnownPosition"]["at"] == "2026-11-27T10:20:00.000Z"
     assert alert["lastKnownPosition"]["ageSeconds"] is not None
+
+
+async def test_the_channel_opens_the_incident_of_the_alert(
+    settings: Settings,
+    database: Database,
+    telemetry: InfluxTelemetryRepository,
+) -> None:
+    """The incident travels to the clients of the channel with its evidence."""
+    manager = AlertConnectionManager()
+    application = create_app(settings, database=database, telemetry=telemetry, realtime=manager)
+
+    async with application.router.lifespan_context(application):
+        probe = WebSocketProbe(application)
+        await probe.open()
+        try:
+            await _wait_for_connections(manager, 1)
+            await application.state.alert_service.register(
+                AlertInput(dev_eui=IDENTITY, event_type="sos", occurred_at=OCCURRED_AT)
+            )
+            await probe.receive_text()
+            message = json.loads(await probe.receive_text())
+        finally:
+            await probe.close()
+
+    assert message["type"] == "incident.opened"
+    incident = message["incident"]
+    assert incident["devEui"] == IDENTITY
+    assert incident["eventType"] == "sos"
+    assert incident["occurrences"] == 1
+    assert incident["confirmed"] is False
+    assert len(incident["alerts"]) == 1
+    assert incident["alerts"][0]["eventType"] == "sos"
+
+
+async def test_the_channel_grows_the_incident_with_the_next_report(
+    settings: Settings,
+    database: Database,
+    telemetry: InfluxTelemetryRepository,
+) -> None:
+    """A report that repeats is an update of the incident and not a new one."""
+    manager = AlertConnectionManager()
+    application = create_app(settings, database=database, telemetry=telemetry, realtime=manager)
+
+    async with application.router.lifespan_context(application):
+        probe = WebSocketProbe(application)
+        await probe.open()
+        try:
+            await _wait_for_connections(manager, 1)
+            await application.state.alert_service.register(
+                AlertInput(dev_eui=IDENTITY, event_type="sos", occurred_at=OCCURRED_AT)
+            )
+            await application.state.alert_service.register(
+                AlertInput(
+                    dev_eui=IDENTITY,
+                    event_type="sos",
+                    occurred_at=OCCURRED_AT + timedelta(minutes=1),
+                )
+            )
+            # The alert travels first and the incident of it travels with it:
+            # the client reads the raw fact and then the grouped one.
+            await probe.receive_text()
+            await probe.receive_text()
+            await probe.receive_text()
+            message = json.loads(await probe.receive_text())
+        finally:
+            await probe.close()
+
+    assert message["type"] == "incident.updated"
+    incident = message["incident"]
+    assert incident["occurrences"] == 2
+    assert len(incident["alerts"]) == 2

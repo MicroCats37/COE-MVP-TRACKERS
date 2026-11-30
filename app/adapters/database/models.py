@@ -48,6 +48,7 @@ __all__ = [
     "Base",
     "ConfirmationReceipt",
     "Geofence",
+    "Incident",
     "Person",
     "Tracker",
     "TrackerAssignment",
@@ -287,6 +288,92 @@ class AlertEvent(Base):
         ),
         Index("alerts_tracker_id_occurred_at_idx", "tracker_id", "occurred_at"),
         Index("alerts_occurred_at_idx", "occurred_at"),
+    )
+
+
+class Incident(Base):
+    """An incident of the COE: one fact that the operator acts upon.
+
+    An incident is **not** an alert. A tracker that presses the SOS button
+    keeps reporting it every minute, and the deployment registers an alert
+    for every one of those reports. The operator does not face three
+    emergencies: the operator faces **one** emergency that was reported three
+    times. The incident is that one emergency, and the alerts that describe
+    it are its evidence.
+
+    The incident opens with the **first** alert of its kind: a single SOS that
+    is never repeated is still an emergency that the operator has to see, and
+    a service that waits for a second report hides it exactly when it matters
+    most. The count of the reports is what tells the operator how sustained
+    the emergency is, and the incident is *confirmed* once it reaches the
+    threshold of the configuration.
+
+    The grouping is by tracker and by kind of event: the SOS of a tracker is
+    one incident while it repeats, and a new incident opens when the reports
+    stop and later resume.
+
+    The tracker is nullable and the `dev_eui` is not, exactly as in the
+    alerts: an incident reports the identity of its subject even when the
+    registry does not know it. The coordinates are nullable as a pair.
+    """
+
+    __tablename__ = "incidents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tracker_id: Mapped[int | None] = mapped_column(
+        ForeignKey("trackers.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    dev_eui: Mapped[str] = mapped_column(String(32), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    severity: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")
+    occurrences: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    first_occurred_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+    last_occurred_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+    confirmed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geofence_id: Mapped[int | None] = mapped_column(
+        ForeignKey("geofences.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # The evidence of the incident: the reports that describe it. The
+    # incident **carries** its alerts instead of pointing at them, so the
+    # operator reads the whole fact in one answer and the grouping is a
+    # single row of the database.
+    alerts: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        UtcDateTime,
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "(latitude IS NULL AND longitude IS NULL)"
+            " OR (latitude IS NOT NULL AND longitude IS NOT NULL)",
+            name="incidents_position_pair_ck",
+        ),
+        # The tracker has **one** open incident of a kind of event. The
+        # uniqueness is partial: a closed incident is kept and the tracker may
+        # open another one later. Both dialects spell the condition of a
+        # partial index in their own way.
+        Index(
+            "incidents_open_uq",
+            "dev_eui",
+            "event_type",
+            unique=True,
+            sqlite_where=text("closed_at IS NULL"),
+            postgresql_where=text("closed_at IS NULL"),
+        ),
+        Index("incidents_tracker_id_last_occurred_at_idx", "tracker_id", "last_occurred_at"),
+        Index("incidents_last_occurred_at_idx", "last_occurred_at"),
     )
 
 

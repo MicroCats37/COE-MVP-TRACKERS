@@ -21,6 +21,12 @@ tells them apart: `alert.created` is the alert that was persisted and
 `tracker.refreshed` is the state of a tracker that the deployment confirmed.
 The message of the alert did not change: a consumer that reads the type of
 the message keeps reading the alerts exactly as it did before.
+
+The channel carries the **incidents** too, and they are the fact that the
+operator acts upon: `incident.opened` is the incident that a report opened
+and `incident.updated` is the incident that grew with another report. The
+incident carries the alerts that describe it, so the console reads one
+emergency that was reported three times and not three emergencies.
 """
 
 from __future__ import annotations
@@ -32,14 +38,18 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from app.application.alerts import RegisteredAlert
 from app.application.confirmations import TrackerRefresh
+from app.application.incidents import RegisteredIncident
 from app.presentation.alerts import present_realtime_alert
 from app.presentation.confirmations import present_tracker_refresh
+from app.presentation.incidents import present_realtime_incident
 
 __all__ = ["AlertConnectionManager", "router"]
 
 # The type of the messages that the channel publishes.
 ALERT_MESSAGE_TYPE = "alert.created"
 TRACKER_REFRESH_MESSAGE_TYPE = "tracker.refreshed"
+INCIDENT_OPENED_MESSAGE_TYPE = "incident.opened"
+INCIDENT_UPDATED_MESSAGE_TYPE = "incident.updated"
 
 
 class AlertConnectionManager:
@@ -91,6 +101,16 @@ class AlertConnectionManager:
         """
         await self._broadcast(_tracker_refresh_message(refresh))
 
+    async def publish_incident(self, registered: RegisteredIncident) -> None:
+        """Publishes an incident to every connection.
+
+        The incident is the **fact** that the operator acts upon, and it
+        carries the alerts that describe it. A report that repeats opens an
+        update of the incident and not a second emergency: the console sees
+        one fact that grows, and not a list of facts that are the same one.
+        """
+        await self._broadcast(_incident_message(registered))
+
     async def _broadcast(self, message: str) -> None:
         """Sends a message to every connection, and drops the broken ones."""
         async with self._lock:
@@ -118,6 +138,18 @@ def _tracker_refresh_message(refresh: TrackerRefresh) -> str:
     payload = {
         "type": TRACKER_REFRESH_MESSAGE_TYPE,
         "tracker": present_tracker_refresh(refresh).model_dump(mode="json", by_alias=True),
+    }
+    return json.dumps(payload)
+
+
+def _incident_message(registered: RegisteredIncident) -> str:
+    """The message of the channel for an incident."""
+    message_type = (
+        INCIDENT_OPENED_MESSAGE_TYPE if registered.opened else INCIDENT_UPDATED_MESSAGE_TYPE
+    )
+    payload = {
+        "type": message_type,
+        "incident": present_realtime_incident(registered).model_dump(mode="json", by_alias=True),
     }
     return json.dumps(payload)
 

@@ -127,6 +127,16 @@ change of the code.
 - `INFLUX_HISTORY_MAX_LIMIT` — the largest number of instants that a
   history query may answer with.
 
+### The grouping of the incidents
+
+- `INCIDENT_WINDOW_SECONDS` — how long the reports of the same incident
+  belong together. A report that arrives inside the window continues the
+  incident that is open and a report that arrives outside it opens another
+  one.
+- `INCIDENT_CONFIRMATION_THRESHOLD` — the number of reports that confirm an
+  incident. An incident that reaches it is a sustained emergency and not a
+  single report.
+
 ### The reads of the telemetry
 
 The adapter of InfluxDB answers with four reads:
@@ -397,7 +407,38 @@ and the examples — lives in
 | `GET /trackers/{devEui}/last-values` | The last values of several fields, or of every known one. |
 | `GET /descriptors` | The catalog of the fields of the schema of the telemetry. |
 | `GET /alerts` | The history of the alerts, of the COE or of one tracker. |
+| `GET /incidents` | The history of the **incidents** — the grouped alerts. |
 | `GET /geofences` | The geofences of the COE, with the geometry they carry. |
+
+## The incidents of the COE
+
+A tracker that presses the SOS button keeps reporting it every minute, and
+the deployment persists an **alert** for every one of those reports. The
+operator does not face three emergencies: the operator faces **one**
+emergency that was reported three times. The **incident** is that one
+emergency, and it carries the alerts that describe it.
+
+The rules of the grouping are the ones the console depends on:
+
+- the incident opens with the **first** report of its kind. A single SOS that
+  is never repeated is still an emergency that the operator sees, and a
+  service that waits for a second report hides it exactly when it matters
+  most;
+- the reports of the same tracker and of the same kind of event that arrive
+  inside the window (`INCIDENT_WINDOW_SECONDS`, 300 s by default) belong to
+  the same incident;
+- the incident is **confirmed** when it reaches the threshold
+  (`INCIDENT_CONFIRMATION_THRESHOLD`, 3 by default). The confirmation tells a
+  sustained emergency from a single report;
+- the incident is **closed** when the next report of the tracker arrives
+  **without** the alarm. The tracker reports every minute, so the silence of
+  the alarm is told by the reports that arrive without it.
+
+There is **no maximum** of incidents and no maximum of occurrences: an alarm
+that never stops is one incident that keeps growing.
+
+The alerts are not lost: `GET /alerts` still answers with the raw trail and
+the incident carries its own evidence.
 
 ## The realtime channel of the alerts
 
@@ -407,15 +448,16 @@ The console listens to the events of the COE on a WebSocket:
 ws://<host>/api/v1/ws/alerts
 ```
 
-The channel only **delivers**. It carries **two kinds of message** and the
+The channel only **delivers**. It carries **three kinds of message** and the
 `type` of the message tells them apart: `alert.created` is the alert that
-was persisted and `tracker.refreshed` is the state of a tracker that the
-deployment confirmed. The message of the alert did not change, so a consumer
-that reads the type of the message keeps reading the alerts exactly as it
-did before.
+was persisted, `incident.opened` and `incident.updated` are the incident
+that the alert produced, and `tracker.refreshed` is the state of a tracker
+that the deployment confirmed. The message of the alert did not change, so a
+consumer that reads the type of the message keeps reading the alerts exactly
+as it did before.
 
 The full contract of the channel — the URL, the lifecycle, the absence of a
-snapshot and the payloads of the two messages — lives in
+snapshot and the payloads of the messages — lives in
 [`docs/api-reference.md`](docs/api-reference.md#the-websocket-channel).
 
 The message of one alert is:

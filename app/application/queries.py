@@ -17,6 +17,7 @@ from app.adapters.database import CoeContext
 from app.adapters.database.models import (
     AlertEvent,
     Geofence,
+    Incident,
     Person,
     Tracker,
     TrackerAssignment,
@@ -105,6 +106,27 @@ class CoeQueries:
         if dev_eui is None:
             return await self._context.alerts.list_recent(limit=limit)
         return await self._context.alerts.list_by_dev_eui(dev_eui, limit=limit)
+
+    async def incident_history(
+        self,
+        dev_eui: str | None,
+        limit: int,
+        *,
+        status: str = "all",
+    ) -> list[Incident]:
+        """The incidents of the COE, or the incidents of one tracker.
+
+        The answer carries the evidence of every incident: the incident is
+        the fact and its alerts are the reports that describe it, and the
+        consumer reads both without a second call.
+        """
+        if dev_eui is None:
+            return await self._context.incidents.list_recent(limit=limit, status=status)
+        return await self._context.incidents.list_by_dev_eui(
+            dev_eui,
+            limit=limit,
+            status=status,
+        )
 
     async def geofences(self) -> list[Geofence]:
         """The geofences of the COE."""

@@ -39,6 +39,7 @@ from app.adapters.mqtt.confirmations import (
 )
 from app.application.alerts import AlertInput, AlertService
 from app.application.events import is_alert, severity_of
+from app.application.incidents import IncidentService
 from app.errors import UpstreamUnavailableError
 
 __all__ = [
@@ -112,12 +113,14 @@ class ConfirmationService:
         *,
         topic: str,
         event_window_seconds: int = 300,
+        incidents: IncidentService | None = None,
     ) -> None:
         self._database = database
         self._telemetry = telemetry
         self._alerts = alerts
         self._publisher = publisher
         self._topic = topic
+        self._incidents = incidents
         self._event_window = timedelta(seconds=event_window_seconds)
 
     @property
@@ -222,11 +225,39 @@ class ConfirmationService:
         The alert comes from the **events of the storage** and from nothing
         else. A confirmation of a routine persistence produces no alert, and
         an event that was already registered is not registered twice.
+
+        A confirmation that reports **no** alarm closes the incidents of the
+        tracker that are waiting for one: the tracker reports every minute,
+        so the silence of an alarm is told by the reports that arrive
+        without it. The emergency is over the moment the tracker goes back
+        to reporting its position and its battery.
         """
-        event = await self._alert_event(confirmation)
-        if event is None:
+        events = await self._alert_events(confirmation)
+        if events is None:
+            # The storage did not answer: nothing is known about the alarms
+            # of the tracker and nothing is closed.
             return
 
+        reported = await self._register_alerts(events, confirmation, tracker)
+        await self._close_unreported(confirmation.dev_eui, reported)
+
+    async def _register_alerts(
+        self,
+        events: list[TelemetryEvent],
+        confirmation: Confirmation,
+        tracker: Tracker,
+    ) -> frozenset[str]:
+        """Registers the alerts of the events, and answers with their kinds.
+
+        The kinds that are answered are the ones that were **registered** by
+        this confirmation: an event that was already registered is not a new
+        report of the alarm, and a confirmation that repeats an old alarm
+        does not keep an incident alive.
+        """
+        if not events:
+            return frozenset()
+
+        event = max(events, key=lambda item: item.at)
         event_type = event.type or ""
         async with self._database.session() as session:
             context = CoeContext.of(session)
@@ -234,7 +265,7 @@ class ConfirmationService:
                 confirmation.dev_eui, event_type, event.at
             )
         if existing is not None:
-            return
+            return frozenset()
 
         latitude, longitude = self._coordinates_of(event)
         await self._alerts.register(
@@ -250,13 +281,37 @@ class ConfirmationService:
                 events=(_payload_of(event),),
             )
         )
+        return frozenset({event_type})
 
-    async def _alert_event(self, confirmation: Confirmation) -> TelemetryEvent | None:
-        """The event of the storage that is an alert, if there is one.
+    async def _close_unreported(
+        self,
+        dev_eui: str,
+        reported: frozenset[str],
+    ) -> None:
+        """Closes the incidents of a tracker whose kind of event was not reported.
+
+        The tracker keeps reporting every minute and the report that arrives
+        without the alarm says that the emergency is over.
+        """
+        if self._incidents is None:
+            return
+        await self._incidents.close_without_report(
+            dev_eui=dev_eui,
+            reported_types=reported,
+        )
+
+    async def _alert_events(self, confirmation: Confirmation) -> list[TelemetryEvent] | None:
+        """The events of the storage that are alerts, if the storage answered.
 
         The window is the one that surrounds the instant of the persistence:
         the event and the persistence happen in the same cycle of the tracker,
         and a window that is too wide would register an old event again.
+
+        The answer is **nothing** when the storage did not answer, and an
+        **empty list** when it answered and it holds no alarm. The two are
+        not the same: a storage that is down says nothing about the alarms
+        of the tracker, and the service must not close anything because of
+        it.
         """
         try:
             events = await self._telemetry.events(
@@ -267,10 +322,7 @@ class ConfirmationService:
         except UpstreamUnavailableError:
             return None
 
-        alerts = [event for event in events if is_alert(event.type)]
-        if not alerts:
-            return None
-        return max(alerts, key=lambda event: event.at)
+        return [event for event in events if is_alert(event.type)]
 
     def _coordinates_of(self, event: TelemetryEvent) -> tuple[float | None, float | None]:
         """The coordinates that the **event** carried, or nothing.
