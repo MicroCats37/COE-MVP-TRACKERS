@@ -230,7 +230,7 @@ def render_last_position(
     )
     # `group` above creates one table per instant; merge them before choosing
     # the newest valid position across the complete lookback window.
-    query += '  |> group(columns: [])\n'
+    query += "  |> group(columns: [])\n"
     # The column of the last one is named: after the pivot the table does not
     # hold a `_value` column any more, and the default of `last()` is that
     # column.
