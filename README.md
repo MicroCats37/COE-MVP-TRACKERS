@@ -220,8 +220,18 @@ carry the data.
 uv run uvicorn app.main:app --reload
 ```
 
-The service answers `GET /health` with its identity and its environment, and
-the interactive documentation lives at `/docs`.
+The service answers `GET /health` with its identity and its environment.
+
+| Documentation | Where |
+| ------------- | ----- |
+| The **API reference** — every HTTP route and the WebSocket, with the parameters, the bounds and the examples | [`docs/api-reference.md`](docs/api-reference.md) |
+| Interactive docs (Swagger UI) | `/docs` |
+| Interactive docs (ReDoc) | `/redoc` |
+| The OpenAPI document | `/openapi.json` |
+
+The OpenAPI document describes the **HTTP** routes only: a route of WebSocket
+is not a path operation, so the realtime channel `/api/v1/ws/alerts` never
+appears in it. The API reference is the place that describes the channel.
 
 ## Docker
 
@@ -372,6 +382,10 @@ and answers with the envelope of the wire: `{success, data}` when it works
 and `{success: false, data: null, error: {code, message, details?}}` when it
 fails.
 
+The full contract of the routes — the parameters, their bounds, the failures
+and the examples — lives in
+[`docs/api-reference.md`](docs/api-reference.md).
+
 | Route | What it answers |
 | ----- | --------------- |
 | `GET /trackers` | The **active** trackers of the fleet. An inactive tracker is not part of it. |
@@ -397,6 +411,10 @@ was persisted and `tracker.refreshed` is the state of a tracker that the
 deployment confirmed. The message of the alert did not change, so a consumer
 that reads the type of the message keeps reading the alerts exactly as it
 did before.
+
+The full contract of the channel — the URL, the lifecycle, the absence of a
+snapshot and the payloads of the two messages — lives in
+[`docs/api-reference.md`](docs/api-reference.md#the-websocket-channel).
 
 The message of one alert is:
 
