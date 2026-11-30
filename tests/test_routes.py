@@ -77,6 +77,16 @@ async def seeded(database: Database) -> Database:
             "low_battery",
             occurred_at=datetime(2026, 11, 27, 9, 0, tzinfo=UTC),
         )
+        # The alert of **another** tracker: the filter of the route has to
+        # leave it out, and a filter that does nothing cannot be told apart
+        # from one that works when every alert belongs to the same tracker.
+        await context.alerts.create(
+            RETIRED,
+            "sos",
+            severity="critical",
+            message="SOS",
+            occurred_at=datetime(2026, 11, 27, 10, 13, tzinfo=UTC),
+        )
     return database
 
 
@@ -354,12 +364,15 @@ async def test_the_history_of_the_alerts_stays_an_array_with_explicit_nulls(
     assert response.status_code == 200
     data = response.json()["data"]
     assert isinstance(data, list)
-    assert len(data) == 2
-    assert data[0]["eventType"] == "sos"
-    assert data[0]["occurredAt"] == "2026-11-27T10:12:00.000Z"
-    assert data[1]["latitude"] is None
-    assert data[1]["longitude"] is None
-    assert data[1]["severity"] is None
+    assert len(data) == 3
+    without_position = next(item for item in data if item["eventType"] == "low_battery")
+    assert without_position["latitude"] is None
+    assert without_position["longitude"] is None
+    assert without_position["severity"] is None
+    with_position = next(
+        item for item in data if item["devEui"] == IDENTITY and item["severity"] == "critical"
+    )
+    assert with_position["occurredAt"] == "2026-11-27T10:12:00.000Z"
 
 
 async def test_the_history_of_the_alerts_can_be_narrowed_to_one_tracker(
@@ -369,7 +382,9 @@ async def test_the_history_of_the_alerts_can_be_narrowed_to_one_tracker(
     response = await client.get("/api/v1/alerts", params={"devEui": IDENTITY})
 
     assert response.status_code == 200
-    assert len(response.json()["data"]) == 2
+    data = response.json()["data"]
+    assert len(data) == 2
+    assert {alert["devEui"] for alert in data} == {IDENTITY}
 
 
 async def test_the_history_of_the_alerts_refuses_a_parameter_that_it_does_not_declare(

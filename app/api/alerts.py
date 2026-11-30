@@ -37,7 +37,10 @@ async def alert_history(
     request: Request,
     dev_eui: Annotated[
         str | None,
-        Query(description="The tracker whose alerts are read. Every tracker when it is absent."),
+        Query(
+            alias="devEui",
+            description="The tracker whose alerts are read. Every tracker when it is absent.",
+        ),
     ] = None,
     limit: Annotated[
         int,
