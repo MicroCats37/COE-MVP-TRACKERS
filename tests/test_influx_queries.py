@@ -132,7 +132,9 @@ def test_the_last_position_keeps_the_instants_with_the_two_coordinates() -> None
     )
 
     assert "|> range(start: -720h)" in flux
+    assert '|> group(columns: ["_time"])' in flux
     assert "exists r.latitude and exists r.longitude" in flux
+    assert '|> group(columns: [])' in flux
     assert '|> last(column: "_time")' in flux
 
 

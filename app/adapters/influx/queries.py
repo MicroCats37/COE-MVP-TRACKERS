@@ -220,11 +220,17 @@ def render_last_position(
     )
     query += _tag_filter(mapping.dev_eui_tag, dev_eui)
     query += _field_filter(position_fields)
+    # Coordinates are individual field series. Grouping by their instant lets
+    # pivot combine latitude and longitude from the same reported position.
+    query += '  |> group(columns: ["_time"])\n'
     query += '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
     query += (
         f"  |> filter(fn: (r) => exists r.{mapping.latitude_field} "
         f"and exists r.{mapping.longitude_field})\n"
     )
+    # `group` above creates one table per instant; merge them before choosing
+    # the newest valid position across the complete lookback window.
+    query += '  |> group(columns: [])\n'
     # The column of the last one is named: after the pivot the table does not
     # hold a `_value` column any more, and the default of `last()` is that
     # column.
