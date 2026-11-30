@@ -4,7 +4,7 @@ A standalone FastAPI service that serves the COE tracker console while the
 generic Nest platform is still in progress.
 
 - InfluxDB owns the telemetry. The service reads from it and never writes.
-- SQLite owns the context of the COE: the trackers, the people, the
+- PostgreSQL owns the context of the COE: the trackers, the people, the
   assignments, the geofences, the persisted alerts and the receipts of the
   confirmations.
 - MQTT carries the confirmations of the persistence of Node-RED. The service
@@ -17,6 +17,8 @@ generic Nest platform is still in progress.
 
 - [uv](https://docs.astral.sh/uv/) 0.10 or newer.
 - Python 3.13, which uv installs when it is missing.
+- Docker with Compose, for the deployment. The deployment brings its own
+  PostgreSQL and it never needs a database installed on the host.
 
 ## Install
 
@@ -45,12 +47,47 @@ cp .env.example .env
 ```
 
 The file holds placeholders only, never a credential. The values the service
-cannot start without are the four of InfluxDB: `INFLUX_URL`,
-`INFLUX_TOKEN`, `INFLUX_ORG` and `INFLUX_BUCKET`. A value that is missing
-stops the process with a message that names it.
+cannot start without are the four of InfluxDB — `INFLUX_URL`,
+`INFLUX_TOKEN`, `INFLUX_ORG` and `INFLUX_BUCKET` — and the URL of the
+database, `DATABASE_URL`. A value that is missing stops the process with a
+message that names it.
 
 The environment wins over the file. `COE_ENV_FILE` points the file at another
 path when a deployment keeps its configuration somewhere else.
+
+### The database of the context
+
+The deployment reads from **PostgreSQL** and the URL of the database is the
+only thing that says which database it is:
+
+```
+postgresql+asyncpg://user:password@host:5432/database
+```
+
+The scheme names the driver, because the service is asynchronous:
+`postgresql://` and `postgres://` become `postgresql+asyncpg://` when the
+configuration is read, and a URL with another driver is refused before the
+process starts.
+
+The URL carries the password of the database, so it is a **secret**: it never
+reaches a log and it never shows itself in a representation of the
+configuration. The report of the seed shows the URL with its password hidden.
+
+A developer that runs the service alone can point it at a file of SQLite
+instead of a server of PostgreSQL:
+
+```
+sqlite+aiosqlite:///data/coe.sqlite3
+```
+
+The code of the tables, of the repositories and of the seed is the same for
+the two databases: only the engine and the three things that the dialects
+spell differently change — the instant of a column, the default of a flag and
+the condition of the partial index of the open assignments.
+
+There are no migrations of the database. The schema is small and the database
+is disposable, so it is created from the models of SQLAlchemy when the
+service starts.
 
 `GEOFENCE_KMZ_PATH` names the file of the deployment that holds the
 perimeters of the quebradas. It is optional and only the seed command reads
@@ -161,9 +198,10 @@ stops.
 4. The tracker has to be one of the **active** trackers of the registry of the
    COE. A tracker that the registry does not know and a tracker that is not
    active are both refused.
-5. The confirmation is **claimed** in SQLite: the delivery of MQTT is at least
-   once and the same confirmation arrives again after every reconnection of
-   the broker. A confirmation that was already claimed produces no event.
+5. The confirmation is **claimed** in the database: the delivery of MQTT is at
+   least once and the same confirmation arrives again after every
+   reconnection of the broker. A confirmation that was already claimed
+   produces no event.
 6. The service reads the **last values** and the **last known position** of
    the tracker from InfluxDB and publishes a **refresh** of the tracker to
    the console.
@@ -187,9 +225,7 @@ the interactive documentation lives at `/docs`.
 
 ## Docker
 
-The container is a production image: dependencies are installed from the
-locked `uv.lock` graph, it runs as a non-root user, and SQLite lives in a named
-volume instead of the container filesystem.
+The delivery is two containers: the API and the database.
 
 ```bash
 docker compose up --build
@@ -199,20 +235,43 @@ The API then answers at `http://localhost:8000`, unless `COE_PORT` selects a
 different host port. Docker loads the local `.env`; it is never copied into the
 image.
 
-There are no versioned SQLite migrations. The application creates a new or
-disposable schema from its SQLAlchemy models when it starts. The entrypoint
-does not seed by default. To seed the registry and import a KMZ explicitly,
-mount the KMZ and invoke the command:
+How the two containers are wired:
+
+- **PostgreSQL** runs in `postgres:17-alpine` and its data lives in the named
+  volume `postgres-data`, not in the filesystem of the container.
+- The API waits for the database with
+  `depends_on.postgres.condition: service_healthy`, and the health of the
+  database is `pg_isready`. The API starts when the database accepts
+  connections, not when the container of the database exists.
+- The URL of the database is built by the compose file from `POSTGRES_USER`,
+  `POSTGRES_PASSWORD` and `POSTGRES_DB`. **The password is never written in
+  the compose file**: it comes from the environment of the deployment, and
+  the three variables are mandatory — the compose file refuses to start
+  without them.
+- The password is used twice, by the container of the database and by the
+  URL, so it must not carry a character that a URL reserves. Use letters,
+  digits, `_` and `-`.
+- The container of the API runs as an unprivileged user and it writes nothing
+  to its own filesystem: the data belongs to the database.
+
+The port of the database is not published: only the API is reachable from
+outside of the network of the compose.
+
+There are no versioned migrations of the database. The application creates a
+new or disposable schema from its SQLAlchemy models when it starts. The
+entrypoint does not seed by default. To seed the registry and import a KMZ
+explicitly, mount the KMZ and invoke the command:
 
 ```bash
 docker compose run --rm \
   -e GEOFENCE_KMZ_PATH=/seed/Quebradas-Chosica.kmz \
   -v "../backend/Quebradas Chosica.kmz:/seed/Quebradas-Chosica.kmz:ro" \
-  api python -m app.adapters.sqlite.seed
+  api python -m app.adapters.database.seed
 ```
 
 Set `COE_SEED_ON_START=true` only when an operator intentionally wants the
 entrypoint to run the same idempotent seed before starting the API.
+
 
 ## Seed the context of the COE
 
@@ -221,11 +280,15 @@ assignments and the geofences — is written by a **command**, not by the
 service: the service never writes the context on its own.
 
 ```bash
-uv run python -m app.adapters.sqlite.seed --kmz "../backend/Quebradas Chosica.kmz"
+uv run python -m app.adapters.database.seed --kmz "../backend/Quebradas Chosica.kmz"
 ```
 
 The file of the deployment may also be named by `GEOFENCE_KMZ_PATH`, and the
 command reads it when the argument is absent.
+
+The command writes on the database of the configuration, the one of
+`DATABASE_URL`, and it answers with the URL of the database with its password
+hidden.
 
 The command is **idempotent**: it writes what is missing, it refreshes what
 it owns and it never writes the same record twice, so it can be run again
@@ -497,8 +560,8 @@ uv run ruff format --check .
 | `app/main.py`          | The entry point of the process.                                   |
 | `app/api/`             | The routers of the HTTP surface and the WebSocket channel.        |
 | `app/application/`     | The orchestration of the use cases.                               |
-| `app/adapters/influx/` | The read-only queries of InfluxDB and the mapping of the schema.   |
-| `app/adapters/mqtt/`   | The subscriber of the confirmations of MQTT over WebSockets.      |
-| `app/adapters/sqlite/` | The repositories of SQLite, the importer of the KMZ and the seed. |
+| `app/adapters/influx/`   | The read-only queries of InfluxDB and the mapping of the schema.   |
+| `app/adapters/mqtt/`     | The subscriber of the confirmations of MQTT over WebSockets.      |
+| `app/adapters/database/` | The engine, the tables, the repositories, the importer and the seed. |
 | `app/presentation/`    | The envelope of the wire and the presenters.                      |
 | `tests/`               | The suite of the service.                                         |

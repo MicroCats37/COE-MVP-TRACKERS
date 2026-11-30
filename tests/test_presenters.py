@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 
+from app.adapters.database.models import AlertEvent, Geofence, Person, Tracker, TrackerAssignment
 from app.adapters.influx.models import (
     HistoryResult,
     LastValue,
@@ -21,7 +22,6 @@ from app.adapters.influx.models import (
     TrackerPosition,
 )
 from app.adapters.influx.schema import InfluxSchemaMapping
-from app.adapters.sqlite.models import AlertEvent, Geofence, Person, Tracker, TrackerAssignment
 from app.application.descriptors import build_descriptors
 from app.instants import iso_instant
 from app.presentation.alerts import present_alert, present_geofence

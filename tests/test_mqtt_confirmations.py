@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from app.adapters.database import CoeContext, Database
 from app.adapters.influx.repository import InfluxTelemetryRepository
 from app.adapters.influx.schema import InfluxSchemaMapping
 from app.adapters.mqtt.confirmations import (
@@ -30,7 +31,6 @@ from app.adapters.mqtt.confirmations import (
     dev_eui_of_topic,
     parse_confirmation,
 )
-from app.adapters.sqlite import CoeContext, Database
 from app.api.realtime import AlertConnectionManager
 from app.application.alerts import AlertService, RegisteredAlert
 from app.application.confirmations import (

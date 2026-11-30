@@ -23,10 +23,10 @@ from datetime import UTC, datetime
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from app.adapters.database import Database
+from app.adapters.database.models import AlertEvent
 from app.adapters.influx.repository import InfluxTelemetryRepository
 from app.adapters.influx.schema import InfluxSchemaMapping
-from app.adapters.sqlite import Database
-from app.adapters.sqlite.models import AlertEvent
 from app.api.realtime import AlertConnectionManager
 from app.application.alerts import (
     POSITION_SOURCE_EVENT,

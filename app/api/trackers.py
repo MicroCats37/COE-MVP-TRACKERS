@@ -1,6 +1,6 @@
 """The routes of the trackers of the fleet.
 
-The routes read the registry of SQLite and the telemetry of InfluxDB and they
+The routes read the registry of the database and the telemetry of InfluxDB and they
 answer with the envelope of the wire. They hold no rule of the domain: the
 window of a history is validated here because it belongs to the request, and
 everything else belongs to the application.

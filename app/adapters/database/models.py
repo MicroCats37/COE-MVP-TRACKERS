@@ -1,9 +1,15 @@
 """The tables of the context of the COE.
 
-SQLite owns the **context** of the COE: the registry of the trackers, the
-people, the assignments between them, the geofences and the alerts that were
-persisted. It never owns the telemetry: InfluxDB owns that, and the service
-only reads it.
+The database owns the **context** of the COE: the registry of the trackers,
+the people, the assignments between them, the geofences and the alerts that
+were persisted. It never owns the telemetry: InfluxDB owns that, and the
+service only reads it.
+
+The deployment reads from **PostgreSQL** and the tables are written so that
+they behave the same way in it: an instant is an instant with a time zone, a
+flag is a flag that the database understands and the uniqueness of the open
+assignments is a **partial** uniqueness, which PostgreSQL and SQLite spell
+in their own way.
 
 The tables are the ones of the temporary service. They are **not** the tables
 of the Nest platform: the platform is still in progress and this database is
@@ -30,7 +36,9 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
     text,
+    true,
 )
+from sqlalchemy.dialects.postgresql import TIMESTAMP
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.identities import normalize_dev_eui
@@ -55,27 +63,44 @@ def utc_now() -> datetime:
 
 
 class UtcDateTime(TypeDecorator[datetime]):
-    """An instant that is **aware in Python** and **naive in SQLite**.
+    """An instant that is **aware in Python** and UTC in the database.
 
-    SQLite has no timezone of its own, so the instant is stored as UTC
-    without an offset. Reading it back attaches the UTC again, and every
-    instant the service handles is an instant it can format.
+    The two databases keep the instant in their own way: PostgreSQL stores it
+    in a column **with a time zone** and SQLite stores it as a naive instant
+    of UTC, because it has no time zone of its own. The instant that goes
+    in is always the UTC one, and the instant that comes out is always
+    aware, so every instant the service handles is an instant it can format.
     """
 
     impl = DateTime
     cache_ok = True
 
+    def load_dialect_impl(self, dialect: Any) -> Any:
+        """The column of the database that holds the instant.
+
+        PostgreSQL gets a column with a time zone and SQLite gets a column
+        without one.
+        """
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(TIMESTAMP(timezone=True))
+        return dialect.type_descriptor(DateTime())
+
     def process_bind_param(self, value: datetime | None, dialect: Any) -> datetime | None:
         if value is None:
             return None
         if value.tzinfo is None:
-            return value
-        return value.astimezone(UTC).replace(tzinfo=None)
+            value = value.replace(tzinfo=UTC)
+        instant = value.astimezone(UTC)
+        if dialect.name == "postgresql":
+            return instant
+        return instant.replace(tzinfo=None)
 
     def process_result_value(self, value: datetime | None, dialect: Any) -> datetime | None:
         if value is None:
             return None
-        return value.replace(tzinfo=UTC)
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
 
 class Base(DeclarativeBase):
@@ -101,7 +126,10 @@ class Tracker(Base):
         Boolean,
         nullable=False,
         default=True,
-        server_default=text("1"),
+        # `true()` is written by the dialect that owns the column: `true` in
+        # PostgreSQL and `1` in SQLite. A literal of one of the two would
+        # be refused by the other.
+        server_default=true(),
     )
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
@@ -174,12 +202,17 @@ class TrackerAssignment(Base):
     __table_args__ = (
         Index("tracker_assignments_tracker_id_idx", "tracker_id"),
         Index("tracker_assignments_person_id_idx", "person_id"),
+        # The uniqueness of an **open** assignment is partial: the history of
+        # the closed ones is kept and a pair of a tracker and a person may be
+        # assigned again. Every dialect spells the condition of a partial
+        # index in its own way, so the condition is given to the two of them.
         Index(
             "tracker_assignments_open_uq",
             "tracker_id",
             "person_id",
             unique=True,
             sqlite_where=text("unassigned_at IS NULL"),
+            postgresql_where=text("unassigned_at IS NULL"),
         ),
     )
 

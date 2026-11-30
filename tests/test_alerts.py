@@ -22,9 +22,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from app.adapters.database import CoeContext, Database
 from app.adapters.influx.repository import InfluxTelemetryRepository
 from app.adapters.influx.schema import InfluxSchemaMapping
-from app.adapters.sqlite import CoeContext, Database
 from app.application.alerts import (
     POSITION_SOURCE_EVENT,
     POSITION_SOURCE_LAST_KNOWN,

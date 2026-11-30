@@ -8,8 +8,8 @@ same EUI with a different case or with a different format are one tracker and
 not two.
 
 The module lives at the root of the package because the identity is not the
-property of a storage: the registry of SQLite, the telemetry of InfluxDB and
-the confirmations of MQTT all have to agree on it.
+property of a storage: the registry of the database, the telemetry of InfluxDB
+and the confirmations of MQTT all have to agree on it.
 """
 
 from __future__ import annotations

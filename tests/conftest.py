@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.sqlite import Database
+from app.adapters.database import Database, sqlite_url
 from app.config import Settings, get_settings, load_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -23,10 +23,13 @@ VALID_ENVIRONMENT = {
     "INFLUX_BUCKET": "a-bucket-of-a-test",
     "ENVIRONMENT": "development",
     "APP_NAME": "temporary-coe-api",
-    # The database of the context of the tests lives outside of the repository:
-    # a test that opens the database of the deployment would leave a file
-    # behind in the working tree.
-    "SQLITE_PATH": str(Path(tempfile.gettempdir()) / "temporary-coe-api-tests" / "coe.sqlite3"),
+    # The database of the context of the tests is a SQLite file outside of the
+    # repository: a test that opens the database of the deployment would
+    # leave a file behind in the working tree. The deployment of Docker reads
+    # from PostgreSQL and the URL of the tests says nothing about it.
+    "DATABASE_URL": sqlite_url(
+        Path(tempfile.gettempdir()) / "temporary-coe-api-tests" / "coe.sqlite3"
+    ),
 }
 
 

@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
+from app.adapters.database import Database
 from app.adapters.influx import (
     InfluxQueryClient,
     InfluxTelemetryRepository,
@@ -33,7 +34,6 @@ from app.adapters.mqtt import (
     MqttConfirmationSubscriber,
     parse_broker_url,
 )
-from app.adapters.sqlite import Database
 from app.api.alerts import router as alerts_router
 from app.api.descriptors import router as descriptors_router
 from app.api.geofences import router as geofences_router
@@ -113,7 +113,7 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     owns_database = application.state.database is None
     if owns_database:
-        application.state.database = Database.for_path(settings.sqlite_path)
+        application.state.database = Database(settings.database_url.get_secret_value())
     database: Database = application.state.database
     await database.create_schema()
 
@@ -215,8 +215,8 @@ def create_app(
         lifespan=_lifespan,
         description=(
             "A standalone service that reads the telemetry of InfluxDB and the "
-            "context of the COE from SQLite while the generic Nest platform is "
-            "still in progress."
+            "context of the COE from its database while the generic Nest "
+            "platform is still in progress."
         ),
     )
     application.state.settings = resolved

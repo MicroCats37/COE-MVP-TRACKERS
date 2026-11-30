@@ -1,7 +1,12 @@
-"""The adapter of the SQLite storage of the context of the COE.
+"""The adapter of the storage of the context of the COE.
 
 The package owns the tables, the connection and the repositories. Nothing
 else of the service knows how the context is stored.
+
+The deployment reads from **PostgreSQL** and the URL of the database says
+which one it is. The code of the tables, of the repositories and of the seed
+is the same for every database: only the engine and the few things that the
+dialects spell differently change.
 """
 
 from __future__ import annotations
@@ -10,15 +15,15 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.sqlite.database import Database, sqlite_url
-from app.adapters.sqlite.kmz import (
+from app.adapters.database.engine import Database, database_url, describe_url, sqlite_url
+from app.adapters.database.kmz import (
     GeofenceImport,
     ImportedGeofence,
     KmzImportError,
     UnusableGeometry,
     import_geofences,
 )
-from app.adapters.sqlite.models import (
+from app.adapters.database.models import (
     AlertEvent,
     Base,
     ConfirmationReceipt,
@@ -30,7 +35,7 @@ from app.adapters.sqlite.models import (
     normalize_dev_eui,
     utc_now,
 )
-from app.adapters.sqlite.repositories import (
+from app.adapters.database.repositories import (
     AlertRepository,
     AssignmentRepository,
     ConfirmationRepository,
@@ -60,6 +65,8 @@ __all__ = [
     "TrackerRepository",
     "UnusableGeometry",
     "UtcDateTime",
+    "database_url",
+    "describe_url",
     "import_geofences",
     "normalize_dev_eui",
     "sqlite_url",

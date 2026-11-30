@@ -26,6 +26,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.adapters.database.engine import database_url
 from app.adapters.mqtt.broker import DEFAULT_WEBSOCKET_PATH, parse_broker_url
 
 __all__ = [
@@ -136,8 +137,15 @@ class Settings(BaseSettings):
     # The largest number of instants that a history query may answer with.
     influx_history_max_limit: int = Field(default=1000, ge=1)
 
-    # --- SQLite, the context of the COE. ---
-    sqlite_path: Path = Path("data/coe.sqlite3")
+    # --- The database of the context of the COE. ---
+    # The URL of the database. The deployment reads from PostgreSQL and the
+    # URL is `postgresql+asyncpg://user:password@host:5432/database`; a
+    # developer that runs the service alone can point it at a SQLite file
+    # with `sqlite+aiosqlite:///data/coe.sqlite3`.
+    # The URL carries the password of the database, so it is a secret: it
+    # never reaches a log and it never shows itself in a representation of
+    # the settings.
+    database_url: SecretStr
 
     # --- The file of the deployment that holds the perimeters. ---
     # The KMZ (or the KML) of the quebradas of the COE. The seed command
@@ -203,6 +211,32 @@ class Settings(BaseSettings):
         if not url.startswith(("http://", "https://")):
             raise ValueError("the URL of InfluxDB must start with http:// or https://")
         return url
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, value: Any) -> Any:
+        """Reads the URL of the database with the scheme that the engine needs.
+
+        The service is asynchronous, so the driver of the URL is the one that
+        opens the connection: `postgres://` and `postgresql://` become
+        `postgresql+asyncpg://` and `sqlite://` becomes
+        `sqlite+aiosqlite://`. A URL with another scheme is refused here and
+        not at the first query.
+
+        The message of the refusal never carries the URL: the URL carries the
+        password of the database.
+        """
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value()
+        if not isinstance(value, str):
+            return value
+        url = value.strip()
+        if not url:
+            raise ValueError("the URL of the database is empty")
+        try:
+            return database_url(url)
+        except ValueError as error:
+            raise ValueError(str(error)) from error
 
     @field_validator("geofence_kmz_path", mode="before")
     @classmethod

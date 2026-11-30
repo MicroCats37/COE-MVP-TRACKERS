@@ -27,6 +27,8 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Protocol
 
+from app.adapters.database import CoeContext, Database
+from app.adapters.database.models import Tracker
 from app.adapters.influx.models import LastValue, TelemetryEvent, TrackerPosition
 from app.adapters.influx.repository import InfluxTelemetryRepository
 from app.adapters.mqtt.confirmations import (
@@ -35,8 +37,6 @@ from app.adapters.mqtt.confirmations import (
     dev_eui_of_topic,
     parse_confirmation,
 )
-from app.adapters.sqlite import CoeContext, Database
-from app.adapters.sqlite.models import Tracker
 from app.application.alerts import AlertInput, AlertService
 from app.application.events import is_alert, severity_of
 from app.errors import UpstreamUnavailableError

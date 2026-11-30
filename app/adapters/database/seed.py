@@ -28,8 +28,9 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.sqlite import CoeContext, Database
-from app.adapters.sqlite.kmz import GeofenceImport, KmzImportError, import_geofences
+from app.adapters.database import CoeContext, Database
+from app.adapters.database.engine import describe_url
+from app.adapters.database.kmz import GeofenceImport, KmzImportError, import_geofences
 from app.config import Settings, get_settings
 
 __all__ = [
@@ -327,12 +328,12 @@ def _holds(name: str, other: str) -> bool:
 def main(argv: list[str] | None = None) -> int:
     """The command that seeds the context of the COE.
 
-    The file of the deployment is read and the context of the SQLite is
+    The file of the deployment is read and the context of the database is
     written. The command answers with what it wrote and with the geometries
     of the file that could not become a fence.
     """
     parser = argparse.ArgumentParser(
-        prog="uv run python -m app.adapters.sqlite.seed",
+        prog="uv run python -m app.adapters.database.seed",
         description="Seeds the trackers, the people, the assignments and the geofences of the COE.",
     )
     parser.add_argument(
@@ -364,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
 
 async def _seed(settings: Settings, imported: GeofenceImport) -> SeedResult:
     """Opens the database of the context, writes the seed and closes it."""
-    database = Database.for_path(settings.sqlite_path)
+    database = Database(settings.database_url.get_secret_value())
     try:
         await database.create_schema()
         async with database.session() as session:
@@ -381,7 +382,7 @@ def _report(
 ) -> None:
     """Prints what the seed wrote and what the file held that it could not use."""
     print("The seed of the context of the COE")
-    print(f"  database: {settings.sqlite_path}")
+    print(f"  database: {describe_url(settings.database_url.get_secret_value())}")
     print(f"  file:     {source}")
 
     print("Trackers")

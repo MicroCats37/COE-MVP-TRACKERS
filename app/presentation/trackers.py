@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.adapters.database.models import Person, Tracker, TrackerAssignment
 from app.adapters.influx.models import TrackerPosition
-from app.adapters.sqlite.models import Person, Tracker, TrackerAssignment
 from app.application.queries import TrackerDetail
 from app.instants import iso_instant
 

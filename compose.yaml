@@ -1,16 +1,35 @@
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER is required. Copy .env.example to .env and fill it.}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required. Copy .env.example to .env and fill it.}"
+      POSTGRES_DB: "${POSTGRES_DB:?POSTGRES_DB is required. Copy .env.example to .env and fill it.}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
   api:
     build: .
+    # The file of the deployment. It is `.env` and `COE_ENV_FILE` points it at
+    # another one when a deployment keeps its configuration somewhere else.
     env_file:
-      - .env
+      - "${COE_ENV_FILE:-.env}"
     ports:
       - "${COE_PORT:-8000}:8000"
     environment:
-      SQLITE_PATH: /app/data/coe.sqlite3
+      DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
       COE_SEED_ON_START: "${COE_SEED_ON_START:-false}"
-    volumes:
-      - coe-data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
-  coe-data:
+  postgres-data:

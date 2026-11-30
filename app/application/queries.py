@@ -1,7 +1,7 @@
 """The queries of the console of the COE.
 
 The application layer is the only layer that knows the order of the work: it
-asks SQLite for the context of the COE and InfluxDB for the telemetry, it
+asks the database for the context of the COE and InfluxDB for the telemetry, it
 decides what the answer means and it hands the answer to the presenters.
 
 It owns no transport and no shape of the wire: a route validates the request
@@ -13,6 +13,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from app.adapters.database import CoeContext
+from app.adapters.database.models import (
+    AlertEvent,
+    Geofence,
+    Person,
+    Tracker,
+    TrackerAssignment,
+)
 from app.adapters.influx.models import (
     HistoryQuery,
     HistoryResult,
@@ -20,14 +28,6 @@ from app.adapters.influx.models import (
     TrackerPosition,
 )
 from app.adapters.influx.repository import InfluxTelemetryRepository
-from app.adapters.sqlite import CoeContext
-from app.adapters.sqlite.models import (
-    AlertEvent,
-    Geofence,
-    Person,
-    Tracker,
-    TrackerAssignment,
-)
 from app.application.descriptors import TelemetryDescriptors, build_descriptors
 from app.errors import ResourceNotFoundError
 

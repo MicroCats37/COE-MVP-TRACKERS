@@ -7,8 +7,8 @@ from collections.abc import AsyncIterator
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.database import CoeContext, Database
 from app.adapters.influx import InfluxTelemetryRepository
-from app.adapters.sqlite import CoeContext, Database
 from app.application.queries import CoeQueries
 from app.config import Settings
 

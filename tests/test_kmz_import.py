@@ -16,7 +16,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from app.adapters.sqlite.kmz import KmzImportError, import_geofences
+from app.adapters.database.kmz import KmzImportError, import_geofences
 from app.application.geofences import point_in_geometry
 
 SERVICE_ROOT = Path(__file__).resolve().parent.parent

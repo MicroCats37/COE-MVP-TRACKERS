@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.sqlite.models import (
+from app.adapters.database.models import (
     AlertEvent,
     ConfirmationReceipt,
     Geofence,

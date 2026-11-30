@@ -17,15 +17,15 @@ from pathlib import Path
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.sqlite import (
+from app.adapters.database import (
     AssignmentRepository,
     CoeContext,
     GeofenceRepository,
     PersonRepository,
     TrackerRepository,
 )
-from app.adapters.sqlite.kmz import GeofenceImport, import_geofences
-from app.adapters.sqlite.seed import SEED_PEOPLE, SEED_TRACKERS, seed_context
+from app.adapters.database.kmz import GeofenceImport, import_geofences
+from app.adapters.database.seed import SEED_PEOPLE, SEED_TRACKERS, seed_context
 from app.errors import ConflictError
 
 SERVICE_ROOT = Path(__file__).resolve().parent.parent

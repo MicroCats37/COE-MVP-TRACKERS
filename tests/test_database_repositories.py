@@ -13,7 +13,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.sqlite import (
+from app.adapters.database import (
     AlertRepository,
     AssignmentRepository,
     GeofenceRepository,

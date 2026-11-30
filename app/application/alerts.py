@@ -23,10 +23,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from app.adapters.database import CoeContext, Database
+from app.adapters.database.models import AlertEvent
 from app.adapters.influx.models import TrackerPosition
 from app.adapters.influx.repository import InfluxTelemetryRepository
-from app.adapters.sqlite import CoeContext, Database
-from app.adapters.sqlite.models import AlertEvent
 from app.application.geofences import point_in_geometry
 from app.errors import InvalidRequestError, UpstreamUnavailableError
 from app.instants import iso_instant

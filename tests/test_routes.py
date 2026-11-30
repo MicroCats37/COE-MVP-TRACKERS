@@ -24,9 +24,9 @@ from datetime import UTC, datetime
 import pytest
 from httpx2 import ASGITransport, AsyncClient
 
+from app.adapters.database import CoeContext, Database
 from app.adapters.influx.repository import InfluxTelemetryRepository
 from app.adapters.influx.schema import InfluxSchemaMapping
-from app.adapters.sqlite import CoeContext, Database
 from app.config import Settings
 from app.factory import create_app
 from tests.influx_support import FakeInflux, load_fixture

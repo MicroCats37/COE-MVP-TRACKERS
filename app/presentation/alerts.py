@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.adapters.sqlite.models import AlertEvent, Geofence
+from app.adapters.database.models import AlertEvent, Geofence
 from app.application.alerts import RegisteredAlert
 from app.instants import iso_instant
 

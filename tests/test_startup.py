@@ -57,7 +57,8 @@ def test_the_file_of_the_deployment_provides_the_values(
     env_file = tmp_path / ".env"
     env_file.write_text(
         "INFLUX_URL=http://influx:8086\nINFLUX_TOKEN=a-token-of-a-file\n"
-        "INFLUX_ORG=an-organization-of-a-file\nINFLUX_BUCKET=a-bucket-of-a-file\n",
+        "INFLUX_ORG=an-organization-of-a-file\nINFLUX_BUCKET=a-bucket-of-a-file\n"
+        "DATABASE_URL=postgresql://a-user:a-password@postgres:5432/a-database\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("COE_ENV_FILE", str(env_file))
@@ -68,6 +69,10 @@ def test_the_file_of_the_deployment_provides_the_values(
 
     assert configuration.influx_url == "http://influx:8086"
     assert configuration.influx_token.get_secret_value() == "a-token-of-a-file"
+    assert (
+        configuration.database_url.get_secret_value()
+        == "postgresql+asyncpg://a-user:a-password@postgres:5432/a-database"
+    )
 
 
 def test_the_token_of_influx_is_a_secret(valid_environment: pytest.MonkeyPatch) -> None:
