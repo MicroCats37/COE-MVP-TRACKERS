@@ -255,8 +255,12 @@ class AlertEvent(Base):
     identity of its subject even when the tracker is unknown to the registry
     or when the tracker was removed. The coordinates are nullable as a pair:
     an alert without a position says so, and a half a position — a latitude
-    and no longitude — is refused by the check below, because a marker in the
-    sea is worse than no marker at all.
+    and no longitude — is refused by the check below, because a marker in
+    the sea is worse than no marker at all.
+
+    The incident is **optional**: an alert that belongs to no incident has a
+    null `incident_id`, and an incident that is deleted leaves its alerts
+    without an incident instead of deleting them.
     """
 
     __tablename__ = "alerts"
@@ -277,6 +281,10 @@ class AlertEvent(Base):
         ForeignKey("geofences.id", ondelete="SET NULL"),
         nullable=True,
     )
+    incident_id: Mapped[int | None] = mapped_column(
+        ForeignKey("incidents.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=utc_now)
 
@@ -288,6 +296,7 @@ class AlertEvent(Base):
         ),
         Index("alerts_tracker_id_occurred_at_idx", "tracker_id", "occurred_at"),
         Index("alerts_occurred_at_idx", "occurred_at"),
+        Index("alerts_incident_id_idx", "incident_id"),
     )
 
 
@@ -340,11 +349,6 @@ class Incident(Base):
         ForeignKey("geofences.id", ondelete="SET NULL"),
         nullable=True,
     )
-    # The evidence of the incident: the reports that describe it. The
-    # incident **carries** its alerts instead of pointing at them, so the
-    # operator reads the whole fact in one answer and the grouping is a
-    # single row of the database.
-    alerts: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(

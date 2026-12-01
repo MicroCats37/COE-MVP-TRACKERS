@@ -376,6 +376,7 @@ class AlertRepository:
         latitude: float | None = None,
         longitude: float | None = None,
         geofence_id: int | None = None,
+        incident_id: int | None = None,
         data: dict[str, Any] | None = None,
     ) -> AlertEvent:
         """Persists an alert.
@@ -383,6 +384,9 @@ class AlertRepository:
         The coordinates travel together: half a position is refused before
         the write, because an alert that claims a latitude and no longitude
         would make the console place a marker that no one measured.
+
+        The incident is **optional**: an alert that belongs to no incident
+        carries a null `incident_id`.
         """
         if (latitude is None) != (longitude is None):
             raise InvalidRequestError(
@@ -398,12 +402,43 @@ class AlertRepository:
             latitude=latitude,
             longitude=longitude,
             geofence_id=geofence_id,
+            incident_id=incident_id,
             data=data,
         )
         self._session.add(alert)
         await self._session.commit()
         await self._session.refresh(alert)
         return alert
+
+    async def list_by_incident(self, incident_id: int) -> list[AlertEvent]:
+        """The alerts that describe an incident, the oldest first.
+
+        The evidence of an incident is read from the alerts that point at it:
+        the incident does not keep a copy of them, so the two never say
+        different things about the same report.
+        """
+        result = await self._session.scalars(
+            select(AlertEvent)
+            .where(AlertEvent.incident_id == incident_id)
+            .order_by(AlertEvent.occurred_at, AlertEvent.id)
+        )
+        return list(result.all())
+
+    async def list_by_incidents(self, incident_ids: tuple[int, ...]) -> list[AlertEvent]:
+        """The alerts of several incidents at once, the oldest first.
+
+        One read answers the evidence of a whole page of incidents: a read
+        per incident would ask the database the same question once and once
+        again.
+        """
+        if not incident_ids:
+            return []
+        result = await self._session.scalars(
+            select(AlertEvent)
+            .where(AlertEvent.incident_id.in_(incident_ids))
+            .order_by(AlertEvent.occurred_at, AlertEvent.id)
+        )
+        return list(result.all())
 
     async def get_by_id(self, alert_id: int) -> AlertEvent | None:
         """An alert by its identifier, or nothing when it does not exist."""
@@ -476,7 +511,6 @@ class IncidentRepository:
         event_type: str,
         *,
         occurred_at: datetime,
-        alert: dict[str, Any],
         tracker_id: int | None = None,
         severity: str | None = None,
         message: str | None = None,
@@ -501,13 +535,12 @@ class IncidentRepository:
             severity=severity,
             message=message,
             status=INCIDENT_STATUS_OPEN,
-            occurrences=1,
+            occurrences=0,
             first_occurred_at=occurred_at,
             last_occurred_at=occurred_at,
             latitude=latitude,
             longitude=longitude,
             geofence_id=geofence_id,
-            alerts=[alert],
             data=data,
         )
         self._session.add(incident)
@@ -535,14 +568,13 @@ class IncidentRepository:
         incident: Incident,
         *,
         occurred_at: datetime,
-        alert: dict[str, Any],
         severity: str | None = None,
         message: str | None = None,
         latitude: float | None = None,
         longitude: float | None = None,
         geofence_id: int | None = None,
     ) -> Incident:
-        """Counts one more report of the incident and adds its evidence.
+        """Counts one more report of the incident.
 
         The **last** report is the one that counts: the position of the
         incident is the position of the most recent report, because that is
@@ -552,10 +584,7 @@ class IncidentRepository:
             raise InvalidRequestError(
                 "An incident carries a latitude and a longitude, or neither of them."
             )
-        evidence = list(incident.alerts or [])
-        evidence.append(alert)
-        incident.alerts = evidence
-        incident.occurrences = len(evidence)
+        incident.occurrences += 1
         incident.last_occurred_at = occurred_at
         if severity is not None:
             incident.severity = severity

@@ -30,10 +30,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Protocol
 
 from app.adapters.database import CoeContext, Database
-from app.adapters.database.models import Incident
+from app.adapters.database.models import AlertEvent, Incident
+from app.errors import InvalidRequestError
 
 __all__ = [
     "IncidentPublisher",
@@ -44,10 +45,10 @@ __all__ = [
 
 @dataclass(frozen=True)
 class RegisteredIncident:
-    """The incident that was persisted, with the context that was resolved."""
+    """The incident that was persisted, with the evidence that describes it."""
 
     incident: Incident
-    alerts: tuple[dict[str, Any], ...] = ()
+    alerts: tuple[AlertEvent, ...] = ()
     opened: bool = False
 
 
@@ -80,26 +81,35 @@ class IncidentService:
         self._window = timedelta(seconds=window_seconds)
         self._threshold = confirmation_threshold
 
-    async def register(
+    async def open(
         self,
         *,
         dev_eui: str,
         event_type: str,
         occurred_at: datetime,
-        alert: dict[str, Any],
         tracker_id: int | None = None,
         severity: str | None = None,
         message: str | None = None,
         latitude: float | None = None,
         longitude: float | None = None,
         geofence_id: int | None = None,
-    ) -> RegisteredIncident:
-        """Registers a report and answers with the incident it belongs to.
+    ) -> tuple[int | None, bool]:
+        """Opens the incident of a report, and answers with its identifier.
 
-        The report is attached to the open incident of the tracker when it
-        arrives inside the window, and it opens a new incident when it does
-        not. The answer says whether the incident was **opened** by this
-        report, so the channel tells an opening apart from an update.
+        The report joins the incident that is **open** for the tracker and
+        for the kind of the event, and it opens a new one when there is none
+        or when the open one is older than the window. The answer says
+        whether the incident was **opened** by this report, so the channel
+        tells an opening apart from an update.
+
+        The incident is opened **before** the alert that describes it: the
+        alert carries the identifier of its incident and the incident
+        carries the count of its reports, and the alert is the one that
+        needs the identifier.
+
+        The answer is the **identifier** and not the row: the row belongs to
+        the session that read it, and the report that follows is written by
+        another one.
         """
         async with self._database.session() as session:
             context = CoeContext.of(session)
@@ -116,7 +126,6 @@ class IncidentService:
                     dev_eui,
                     event_type,
                     occurred_at=occurred_at,
-                    alert=alert,
                     tracker_id=tracker_id,
                     severity=severity,
                     message=message,
@@ -126,24 +135,49 @@ class IncidentService:
                 )
                 opened = True
             else:
-                incident = await context.incidents.record_occurrence(
-                    incident,
-                    occurred_at=occurred_at,
-                    alert=alert,
-                    severity=severity,
-                    message=message,
-                    latitude=latitude,
-                    longitude=longitude,
-                    geofence_id=geofence_id,
-                )
                 opened = False
 
+            return incident.id, opened
+
+    async def record(
+        self,
+        incident_id: int,
+        *,
+        occurred_at: datetime,
+        opened: bool = False,
+        severity: str | None = None,
+        message: str | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
+        geofence_id: int | None = None,
+    ) -> RegisteredIncident:
+        """Counts the report of an incident and publishes it.
+
+        The incident is **confirmed** when it reaches the threshold of the
+        configuration: the confirmation tells a sustained emergency from a
+        single report.
+        """
+        async with self._database.session() as session:
+            context = CoeContext.of(session)
+            incident = await context.incidents.get_by_id(incident_id)
+            if incident is None:
+                raise InvalidRequestError("The incident of the report does not exist any more.")
+            incident = await context.incidents.record_occurrence(
+                incident,
+                occurred_at=occurred_at,
+                severity=severity,
+                message=message,
+                latitude=latitude,
+                longitude=longitude,
+                geofence_id=geofence_id,
+            )
             if incident.confirmed_at is None and incident.occurrences >= self._threshold:
                 incident = await context.incidents.confirm(incident, at=occurred_at)
+            alerts = await context.alerts.list_by_incident(incident.id)
 
         registered = RegisteredIncident(
             incident=incident,
-            alerts=tuple(incident.alerts or ()),
+            alerts=tuple(alerts),
             opened=opened,
         )
 
@@ -178,10 +212,11 @@ class IncidentService:
                 if incident.event_type in reported_types:
                     continue
                 closed_incident = await context.incidents.close(incident, at=moment)
+                alerts = await context.alerts.list_by_incident(closed_incident.id)
                 closed.append(
                     RegisteredIncident(
                         incident=closed_incident,
-                        alerts=tuple(closed_incident.alerts or ()),
+                        alerts=tuple(alerts),
                         opened=False,
                     )
                 )
@@ -205,14 +240,16 @@ class IncidentService:
         async with self._database.session() as session:
             context = CoeContext.of(session)
             stale = await context.incidents.close_stale(before=boundary)
-            closed = [
-                RegisteredIncident(
-                    incident=incident,
-                    alerts=tuple(incident.alerts or ()),
-                    opened=False,
+            closed = []
+            for incident in stale:
+                alerts = await context.alerts.list_by_incident(incident.id)
+                closed.append(
+                    RegisteredIncident(
+                        incident=incident,
+                        alerts=tuple(alerts),
+                        opened=False,
+                    )
                 )
-                for incident in stale
-            ]
 
         if self._publisher is not None:
             for incident in closed:

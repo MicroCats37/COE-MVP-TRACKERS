@@ -24,8 +24,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from sqlalchemy import event
-from sqlalchemy.engine import make_url
+from sqlalchemy import event, inspect, text
+from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -168,14 +168,22 @@ class Database:
         return self._engine
 
     async def create_schema(self) -> None:
-        """Creates the tables that do not exist yet.
+        """Creates the tables that do not exist yet and evolves the old ones.
 
-        The database is disposable and the schema is small, so it is created
-        from the models instead of being migrated: a database of an older
-        version is thrown away and created again.
+        The database is disposable and the schema is small, so the **tables**
+        are created from the models instead of being migrated: a database of
+        an older version is thrown away and created again.
+
+        A **column** that a table gained after it was created is another
+        matter: `create_all` never alters a table that already exists, so
+        the evolution of the schema is written down here and applied by
+        hand. The step is idempotent: it does nothing when the column is
+        already there, and the database of the tests is always created from
+        the models and never needs it.
         """
         async with self._engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
+            await connection.run_sync(_evolve_schema)
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[AsyncSession]:
@@ -219,3 +227,46 @@ def _enable_foreign_keys(engine: AsyncEngine) -> None:
             cursor.execute("PRAGMA foreign_keys=ON")
         finally:
             cursor.close()
+
+
+# The evolution of the schema: the columns that a table of the deployment
+# gained after the table was created. `create_all` creates the tables that
+# do not exist and never alters the ones that do, so the columns are added
+# here, by hand, one statement each.
+#
+# Every step is **idempotent**: it is applied only when the column is
+# missing, and a database that was created from the models of the current
+# version never needs any of them.
+_SCHEMA_EVOLUTIONS: tuple[tuple[str, str, str], ...] = (
+    # The incident of an alert. The link replaced the copy of the evidence
+    # that the incident used to carry inside itself: the alert points at its
+    # incident and the evidence is read from the alerts.
+    ("alerts", "incident_id", "integer REFERENCES incidents(id) ON DELETE SET NULL"),
+)
+
+
+def _evolve_schema(connection: Connection) -> None:
+    """Adds the columns that the tables of the deployment are missing.
+
+    The step is the **only** migration of the service and it is deliberately
+    small: the schema of the context is disposable and a column is all that
+    it ever needed.
+
+    The step is idempotent and it never touches the data: it adds what is
+    missing and leaves everything else alone.
+    """
+    inspector = inspect(connection)
+    tables = set(inspector.get_table_names())
+
+    for table, column, declaration in _SCHEMA_EVOLUTIONS:
+        if table not in tables:
+            continue
+        columns = {item["name"] for item in inspector.get_columns(table)}
+        if column in columns:
+            continue
+        connection.execute(
+            text(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {declaration}'),
+        )
+        connection.execute(
+            text(f'CREATE INDEX "{table}_{column}_idx" ON "{table}" ("{column}")'),
+        )

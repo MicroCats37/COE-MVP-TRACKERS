@@ -4,14 +4,16 @@ The incident is the **fact** that the operator acts upon, and it carries the
 alerts that describe it: the evidence travels with the incident instead of
 arriving as a separate message per report.
 
+The evidence is read from the **alerts** that point at the incident, so the
+incident and its alerts never say different things about the same report.
+
 The rules of the shape are the ones of the rest of the wire:
 
 - the absence is explicit: an incident without a position carries a null
   latitude and a null longitude, and never a zero that nobody measured;
 - the instants are the ones of the UTC, formatted the way the rest of the
   service formats them;
-- the alerts are the identifiers of the alerts that describe the incident,
-  and they travel in the order they happened.
+- the alerts travel in the order they happened.
 """
 
 from __future__ import annotations
@@ -20,16 +22,34 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.adapters.database.models import Incident
+from app.adapters.database.models import AlertEvent, Incident
 from app.application.incidents import RegisteredIncident
 from app.instants import iso_instant
 
 __all__ = [
+    "IncidentAlertResponse",
     "IncidentResponse",
     "RealtimeIncidentResponse",
     "present_incident",
+    "present_incident_alert",
     "present_realtime_incident",
 ]
+
+
+class IncidentAlertResponse(BaseModel):
+    """An alert that describes an incident."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: int
+    dev_eui: str = Field(alias="devEui")
+    event_type: str = Field(alias="eventType")
+    severity: str | None = None
+    message: str | None = None
+    occurred_at: str = Field(alias="occurredAt")
+    latitude: float | None = None
+    longitude: float | None = None
+    geofence_id: int | None = Field(default=None, alias="geofenceId")
 
 
 class IncidentResponse(BaseModel):
@@ -53,7 +73,7 @@ class IncidentResponse(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     geofence_id: int | None = Field(default=None, alias="geofenceId")
-    alerts: list[dict[str, Any]] = Field(default_factory=list)
+    alerts: list[IncidentAlertResponse] = Field(default_factory=list)
     data: dict[str, Any] | None = None
 
 
@@ -78,10 +98,29 @@ class RealtimeIncidentResponse(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     geofence_id: int | None = Field(default=None, alias="geofenceId")
-    alerts: list[dict[str, Any]] = Field(default_factory=list)
+    alerts: list[IncidentAlertResponse] = Field(default_factory=list)
 
 
-def present_incident(incident: Incident) -> IncidentResponse:
+def present_incident_alert(alert: AlertEvent) -> IncidentAlertResponse:
+    """An alert that describes an incident, as the consumer reads it."""
+    return IncidentAlertResponse(
+        id=alert.id,
+        dev_eui=alert.dev_eui,
+        event_type=alert.event_type,
+        severity=alert.severity,
+        message=alert.message,
+        occurred_at=iso_instant(alert.occurred_at) or "",
+        latitude=alert.latitude,
+        longitude=alert.longitude,
+        geofence_id=alert.geofence_id,
+    )
+
+
+def present_incident(
+    incident: Incident,
+    *,
+    alerts: tuple[AlertEvent, ...] = (),
+) -> IncidentResponse:
     """An incident that was persisted, as the consumer reads it."""
     return IncidentResponse(
         id=incident.id,
@@ -100,7 +139,7 @@ def present_incident(incident: Incident) -> IncidentResponse:
         latitude=incident.latitude,
         longitude=incident.longitude,
         geofence_id=incident.geofence_id,
-        alerts=[dict(alert) for alert in (incident.alerts or ())],
+        alerts=[present_incident_alert(alert) for alert in alerts],
         data=incident.data,
     )
 
@@ -125,5 +164,5 @@ def present_realtime_incident(registered: RegisteredIncident) -> RealtimeInciden
         latitude=incident.latitude,
         longitude=incident.longitude,
         geofence_id=incident.geofence_id,
-        alerts=[dict(alert) for alert in registered.alerts],
+        alerts=[present_incident_alert(alert) for alert in registered.alerts],
     )

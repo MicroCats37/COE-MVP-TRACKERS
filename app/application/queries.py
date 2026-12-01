@@ -113,20 +113,32 @@ class CoeQueries:
         limit: int,
         *,
         status: str = "all",
-    ) -> list[Incident]:
+    ) -> list[tuple[Incident, tuple[AlertEvent, ...]]]:
         """The incidents of the COE, or the incidents of one tracker.
 
         The answer carries the evidence of every incident: the incident is
         the fact and its alerts are the reports that describe it, and the
-        consumer reads both without a second call.
+        consumer reads both without a second call. The evidence of the whole
+        page is read with **one** query, not one per incident.
         """
         if dev_eui is None:
-            return await self._context.incidents.list_recent(limit=limit, status=status)
-        return await self._context.incidents.list_by_dev_eui(
-            dev_eui,
-            limit=limit,
-            status=status,
+            incidents = await self._context.incidents.list_recent(limit=limit, status=status)
+        else:
+            incidents = await self._context.incidents.list_by_dev_eui(
+                dev_eui,
+                limit=limit,
+                status=status,
+            )
+
+        alerts = await self._context.alerts.list_by_incidents(
+            tuple(incident.id for incident in incidents)
         )
+        grouped: dict[int, list[AlertEvent]] = {}
+        for alert in alerts:
+            if alert.incident_id is not None:
+                grouped.setdefault(alert.incident_id, []).append(alert)
+
+        return [(incident, tuple(grouped.get(incident.id, ()))) for incident in incidents]
 
     async def geofences(self) -> list[Geofence]:
         """The geofences of the COE."""

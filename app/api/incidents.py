@@ -75,5 +75,5 @@ async def incident_history(
         raise InvalidRequestError("The status of the incidents is not a valid one.")
     incidents = await queries.incident_history(dev_eui, limit, status=status)
     return SuccessEnvelope[list[IncidentResponse]](
-        data=[present_incident(incident) for incident in incidents]
+        data=[present_incident(incident, alerts=alerts) for incident, alerts in incidents]
     )

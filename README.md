@@ -437,8 +437,13 @@ The rules of the grouping are the ones the console depends on:
 There is **no maximum** of incidents and no maximum of occurrences: an alarm
 that never stops is one incident that keeps growing.
 
-The alerts are not lost: `GET /alerts` still answers with the raw trail and
-the incident carries its own evidence.
+**Where the link lives**: the alert carries the `incident_id` of its incident
+and the incident does not keep a copy of its alerts. The evidence is read from
+the alerts that point at the incident, so the incident and its alerts can
+never say different things about the same report. The incident is
+**optional**: an alert that belongs to none carries a null `incident_id`.
+
+The alerts are not lost: `GET /alerts` still answers with the raw trail.
 
 ## The realtime channel of the alerts
 

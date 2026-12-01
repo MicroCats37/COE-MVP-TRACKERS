@@ -631,8 +631,14 @@ curl -s "http://127.0.0.1:8000/api/v1/incidents?status=open"
   **without** the alarm. The tracker reports every minute, so the silence of
   the alarm is told by the reports that arrive without it.
 
+**Where the link lives**: the alert carries the `incident_id` of its incident
+and the incident does **not** keep a copy of its alerts. The evidence is read
+from the alerts that point at the incident, so the incident and its alerts can
+never say different things about the same report. The incident is
+**optional**: an alert that belongs to none carries a null `incident_id`.
+
 The alerts are **not** lost: `GET /api/v1/alerts` still answers with the raw
-trail, and the incident carries its own evidence.
+trail.
 
 **Failures**: `422` for a parameter that the route does not declare and for a
 `status` that is not one of `all`, `open` or `closed`.

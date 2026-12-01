@@ -151,6 +151,23 @@ class AlertService:
         moment = now or datetime.now(UTC)
         _refuse_a_half_position(alert)
 
+        # The incident is opened **before** the alert: the alert carries the
+        # identifier of its incident and the incident carries the count of its
+        # reports.
+        incident_id = None
+        opened = False
+        if self._incidents is not None:
+            incident_id, opened = await self._incidents.open(
+                dev_eui=alert.dev_eui,
+                event_type=alert.event_type,
+                occurred_at=alert.occurred_at or moment,
+                tracker_id=alert.tracker_id,
+                severity=alert.severity,
+                message=alert.message,
+                latitude=alert.latitude,
+                longitude=alert.longitude,
+            )
+
         async with self._database.session() as session:
             context = CoeContext.of(session)
             match = await self._match(context, alert)
@@ -165,6 +182,7 @@ class AlertService:
                 latitude=alert.latitude,
                 longitude=alert.longitude,
                 geofence_id=None if match is None else match.id,
+                incident_id=incident_id,
                 data=_payload_of(alert, source, fallback),
             )
             registered = RegisteredAlert(
@@ -177,13 +195,11 @@ class AlertService:
 
         await self._publisher.publish(registered)
 
-        if self._incidents is not None:
-            await self._incidents.register(
-                dev_eui=persisted.dev_eui,
-                event_type=persisted.event_type,
+        if self._incidents is not None and incident_id is not None:
+            await self._incidents.record(
+                incident_id,
                 occurred_at=persisted.occurred_at,
-                alert=_evidence_of(registered),
-                tracker_id=persisted.tracker_id,
+                opened=opened,
                 severity=persisted.severity,
                 message=persisted.message,
                 latitude=persisted.latitude,
@@ -252,28 +268,6 @@ class AlertService:
             return alert.tracker_id
         tracker = await context.trackers.get_by_dev_eui(alert.dev_eui)
         return None if tracker is None else tracker.id
-
-
-def _evidence_of(registered: RegisteredAlert) -> dict[str, Any]:
-    """The alert as the evidence of the incident it belongs to.
-
-    The evidence carries what the operator reads about the report: its
-    identity, its instant, its severity and its position. The absence is
-    explicit: a report without a position carries a null latitude and a
-    null longitude.
-    """
-    alert = registered.alert
-    return {
-        "id": alert.id,
-        "devEui": alert.dev_eui,
-        "eventType": alert.event_type,
-        "severity": alert.severity,
-        "message": alert.message,
-        "occurredAt": iso_instant(alert.occurred_at),
-        "latitude": alert.latitude,
-        "longitude": alert.longitude,
-        "geofenceId": alert.geofence_id,
-    }
 
 
 def _refuse_a_half_position(alert: AlertInput) -> None:
