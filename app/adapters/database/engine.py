@@ -242,6 +242,10 @@ _SCHEMA_EVOLUTIONS: tuple[tuple[str, str, str], ...] = (
     # that the incident used to carry inside itself: the alert points at its
     # incident and the evidence is read from the alerts.
     ("alerts", "incident_id", "integer REFERENCES incidents(id) ON DELETE SET NULL"),
+    # Where the position of an incident comes from, and the last known one
+    # when the report carried no coordinates.
+    ("incidents", "position_source", "character varying(20) NOT NULL DEFAULT 'unknown'"),
+    ("incidents", "last_known_position", "JSON"),
 )
 
 

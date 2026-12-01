@@ -20,6 +20,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.database.models import (
+    POSITION_SOURCE_UNKNOWN as INCIDENT_POSITION_SOURCE_UNKNOWN,
+)
+from app.adapters.database.models import (
     AlertEvent,
     ConfirmationReceipt,
     Geofence,
@@ -516,6 +519,8 @@ class IncidentRepository:
         message: str | None = None,
         latitude: float | None = None,
         longitude: float | None = None,
+        position_source: str = INCIDENT_POSITION_SOURCE_UNKNOWN,
+        last_known_position: dict[str, Any] | None = None,
         geofence_id: int | None = None,
         data: dict[str, Any] | None = None,
     ) -> Incident:
@@ -540,6 +545,8 @@ class IncidentRepository:
             last_occurred_at=occurred_at,
             latitude=latitude,
             longitude=longitude,
+            position_source=position_source,
+            last_known_position=last_known_position,
             geofence_id=geofence_id,
             data=data,
         )
@@ -572,6 +579,8 @@ class IncidentRepository:
         message: str | None = None,
         latitude: float | None = None,
         longitude: float | None = None,
+        position_source: str | None = None,
+        last_known_position: dict[str, Any] | None = None,
         geofence_id: int | None = None,
     ) -> Incident:
         """Counts one more report of the incident.
@@ -579,6 +588,10 @@ class IncidentRepository:
         The **last** report is the one that counts: the position of the
         incident is the position of the most recent report, because that is
         where the subject is now.
+
+        A report that carried **no** coordinates does not erase the position
+        that the incident had: the emergency is still where it was, and the
+        source of the position says how old it is.
         """
         if (latitude is None) != (longitude is None):
             raise InvalidRequestError(
@@ -593,6 +606,10 @@ class IncidentRepository:
         if latitude is not None and longitude is not None:
             incident.latitude = latitude
             incident.longitude = longitude
+        if position_source is not None:
+            incident.position_source = position_source
+        if last_known_position is not None:
+            incident.last_known_position = last_known_position
         if geofence_id is not None:
             incident.geofence_id = geofence_id
         await self._session.commit()

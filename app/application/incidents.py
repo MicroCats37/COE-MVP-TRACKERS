@@ -30,11 +30,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.adapters.database import CoeContext, Database
-from app.adapters.database.models import AlertEvent, Incident
+from app.adapters.database.models import (
+    POSITION_SOURCE_UNKNOWN,
+    AlertEvent,
+    Incident,
+)
 from app.errors import InvalidRequestError
+
+# The vocabulary of the source of the position lives with the tables that
+# hold it, and the incidents use the very same one that the alerts use.
+INCIDENT_POSITION_SOURCE_UNKNOWN = POSITION_SOURCE_UNKNOWN
 
 __all__ = [
     "IncidentPublisher",
@@ -92,6 +100,8 @@ class IncidentService:
         message: str | None = None,
         latitude: float | None = None,
         longitude: float | None = None,
+        position_source: str = INCIDENT_POSITION_SOURCE_UNKNOWN,
+        last_known_position: dict[str, Any] | None = None,
         geofence_id: int | None = None,
     ) -> tuple[int | None, bool]:
         """Opens the incident of a report, and answers with its identifier.
@@ -131,6 +141,8 @@ class IncidentService:
                     message=message,
                     latitude=latitude,
                     longitude=longitude,
+                    position_source=position_source,
+                    last_known_position=last_known_position,
                     geofence_id=geofence_id,
                 )
                 opened = True
@@ -149,6 +161,8 @@ class IncidentService:
         message: str | None = None,
         latitude: float | None = None,
         longitude: float | None = None,
+        position_source: str | None = None,
+        last_known_position: dict[str, Any] | None = None,
         geofence_id: int | None = None,
     ) -> RegisteredIncident:
         """Counts the report of an incident and publishes it.
@@ -169,6 +183,8 @@ class IncidentService:
                 message=message,
                 latitude=latitude,
                 longitude=longitude,
+                position_source=position_source,
+                last_known_position=last_known_position,
                 geofence_id=geofence_id,
             )
             if incident.confirmed_at is None and incident.occurrences >= self._threshold:

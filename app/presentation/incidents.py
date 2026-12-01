@@ -72,6 +72,11 @@ class IncidentResponse(BaseModel):
     closed_at: str | None = Field(default=None, alias="closedAt")
     latitude: float | None = None
     longitude: float | None = None
+    position_source: str = Field(alias="positionSource")
+    last_known_position: dict[str, Any] | None = Field(
+        default=None,
+        alias="lastKnownPosition",
+    )
     geofence_id: int | None = Field(default=None, alias="geofenceId")
     alerts: list[IncidentAlertResponse] = Field(default_factory=list)
     data: dict[str, Any] | None = None
@@ -97,6 +102,11 @@ class RealtimeIncidentResponse(BaseModel):
     closed_at: str | None = Field(default=None, alias="closedAt")
     latitude: float | None = None
     longitude: float | None = None
+    position_source: str = Field(alias="positionSource")
+    last_known_position: dict[str, Any] | None = Field(
+        default=None,
+        alias="lastKnownPosition",
+    )
     geofence_id: int | None = Field(default=None, alias="geofenceId")
     alerts: list[IncidentAlertResponse] = Field(default_factory=list)
 
@@ -138,6 +148,8 @@ def present_incident(
         closed_at=iso_instant(incident.closed_at),
         latitude=incident.latitude,
         longitude=incident.longitude,
+        position_source=incident.position_source,
+        last_known_position=incident.last_known_position,
         geofence_id=incident.geofence_id,
         alerts=[present_incident_alert(alert) for alert in alerts],
         data=incident.data,
@@ -163,6 +175,8 @@ def present_realtime_incident(registered: RegisteredIncident) -> RealtimeInciden
         closed_at=iso_instant(incident.closed_at),
         latitude=incident.latitude,
         longitude=incident.longitude,
+        position_source=incident.position_source,
+        last_known_position=incident.last_known_position,
         geofence_id=incident.geofence_id,
         alerts=[present_incident_alert(alert) for alert in registered.alerts],
     )

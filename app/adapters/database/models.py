@@ -49,6 +49,9 @@ __all__ = [
     "ConfirmationReceipt",
     "Geofence",
     "Incident",
+    "POSITION_SOURCE_EVENT",
+    "POSITION_SOURCE_LAST_KNOWN",
+    "POSITION_SOURCE_UNKNOWN",
     "Person",
     "Tracker",
     "TrackerAssignment",
@@ -56,6 +59,14 @@ __all__ = [
     "normalize_dev_eui",
     "utc_now",
 ]
+
+# Where the position of an alert or of an incident comes from: the **event**
+# measured it, the **last known** position of the tracker is older than the
+# emergency, or nothing is known at all. The value is stored, so the
+# vocabulary lives with the tables that hold it.
+POSITION_SOURCE_EVENT = "event"
+POSITION_SOURCE_LAST_KNOWN = "last_known"
+POSITION_SOURCE_UNKNOWN = "unknown"
 
 
 def utc_now() -> datetime:
@@ -345,6 +356,19 @@ class Incident(Base):
     closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Where the position of the incident comes from: the **event** measured
+    # it, the **last known** position is older than the emergency, or nothing
+    # is known at all. The source travels with the incident so the operator
+    # reads where the position came from instead of guessing.
+    position_source: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="unknown",
+    )
+    # The last known position of the tracker, with the age of the measure.
+    # It is the position of an incident whose report carried no coordinates:
+    # an emergency without a place is an emergency that nobody can answer.
+    last_known_position: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     geofence_id: Mapped[int | None] = mapped_column(
         ForeignKey("geofences.id", ondelete="SET NULL"),
         nullable=True,

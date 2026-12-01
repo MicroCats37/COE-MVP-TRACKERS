@@ -22,7 +22,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.adapters.database import CoeContext, Database
-from app.adapters.database.models import AlertEvent
+from app.adapters.database.models import (
+    POSITION_SOURCE_EVENT,
+    POSITION_SOURCE_LAST_KNOWN,
+    POSITION_SOURCE_UNKNOWN,
+    AlertEvent,
+)
 from app.application.incidents import IncidentService, RegisteredIncident
 from app.errors import InvalidRequestError
 
@@ -438,3 +443,74 @@ async def test_an_alert_without_an_incident_is_allowed(
 
     assert alert.incident_id is None
     assert isinstance(alert, AlertEvent)
+
+
+async def test_the_incident_carries_the_last_known_position(
+    database: Database,
+    tracker_id: int,
+) -> None:
+    """A report without coordinates does not leave the incident without a place.
+
+    The SOS that arrives without a position — the GNSS failed, the tracker
+    is indoors — still leaves the operator with somewhere to send help: the
+    last known position of the tracker, with the age of the measure.
+    """
+    service = _service(database)
+
+    incident_id, _ = await service.open(
+        dev_eui=IDENTITY,
+        event_type="sos",
+        occurred_at=OCCURRED_AT,
+        tracker_id=tracker_id,
+        position_source=POSITION_SOURCE_LAST_KNOWN,
+        last_known_position={
+            "latitude": -12.09066,
+            "longitude": -77.0474,
+            "at": "2026-11-27T10:20:00.000Z",
+            "ageSeconds": 480,
+        },
+    )
+    assert incident_id is not None
+
+    async with database.session() as session:
+        context = CoeContext.of(session)
+        incident = await context.incidents.get_by_id(incident_id)
+
+    assert incident is not None
+    assert incident.position_source == POSITION_SOURCE_LAST_KNOWN
+    assert incident.last_known_position is not None
+    assert incident.last_known_position["latitude"] == -12.09066
+    assert incident.last_known_position["ageSeconds"] == 480
+
+
+async def test_a_report_without_coordinates_keeps_the_position_of_the_incident(
+    database: Database,
+    tracker_id: int,
+) -> None:
+    """A report that came without a position does not erase the one that was."""
+    service = _service(database)
+
+    incident_id, _ = await service.open(
+        dev_eui=IDENTITY,
+        event_type="sos",
+        occurred_at=OCCURRED_AT,
+        tracker_id=tracker_id,
+        latitude=-12.09066,
+        longitude=-77.0474,
+        position_source=POSITION_SOURCE_EVENT,
+    )
+    assert incident_id is not None
+
+    await service.record(
+        incident_id,
+        occurred_at=OCCURRED_AT + timedelta(minutes=1),
+        position_source=POSITION_SOURCE_UNKNOWN,
+    )
+
+    async with database.session() as session:
+        context = CoeContext.of(session)
+        incident = await context.incidents.get_by_id(incident_id)
+
+    assert incident is not None
+    assert incident.latitude == -12.09066
+    assert incident.longitude == -77.0474

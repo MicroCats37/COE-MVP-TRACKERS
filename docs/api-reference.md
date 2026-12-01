@@ -587,6 +587,8 @@ curl -s "http://127.0.0.1:8000/api/v1/incidents?status=open"
       "closedAt": null,
       "latitude": -12.0899,
       "longitude": -76.9932,
+      "positionSource": "event",
+      "lastKnownPosition": null,
       "geofenceId": null,
       "alerts": [
         {
@@ -616,6 +618,8 @@ curl -s "http://127.0.0.1:8000/api/v1/incidents?status=open"
 | `confirmedAt` | the instant the incident reached the threshold, `null` while it did not |
 | `closedAt` | the instant the incident was closed, `null` while it is open |
 | `latitude`, `longitude` | the position of the **last** report — where the subject is now. `null` when no report carried coordinates |
+| `positionSource` | where the position comes from: `event` (the report measured it), `last_known` (the last known position of the tracker, older than the emergency) or `unknown` |
+| `lastKnownPosition` | the last known position of the tracker, with its `at` and its `ageSeconds`. It is the position of an incident whose report carried no coordinates: an emergency without a place is an emergency that nobody can answer |
 | `alerts` | the evidence of the incident: the reports that describe it, in the order they happened |
 
 **The grouping rule**:

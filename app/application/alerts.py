@@ -151,32 +151,41 @@ class AlertService:
         moment = now or datetime.now(UTC)
         _refuse_a_half_position(alert)
 
-        # The incident is opened **before** the alert: the alert carries the
-        # identifier of its incident and the incident carries the count of its
-        # reports.
-        incident_id = None
-        opened = False
-        if self._incidents is not None:
-            incident_id, opened = await self._incidents.open(
-                dev_eui=alert.dev_eui,
-                event_type=alert.event_type,
-                occurred_at=alert.occurred_at or moment,
-                tracker_id=alert.tracker_id,
-                severity=alert.severity,
-                message=alert.message,
-                latitude=alert.latitude,
-                longitude=alert.longitude,
-            )
-
         async with self._database.session() as session:
             context = CoeContext.of(session)
             match = await self._match(context, alert)
             fallback, source = await self._fallback(alert, moment)
+            tracker_id = await self._tracker_of(context, alert)
+
+            # The incident is opened **before** the alert: the alert carries
+            # the identifier of its incident and the incident carries the
+            # count of its reports.
+            #
+            # The incident carries the **context** of the position: where the
+            # position comes from and the last known one when the report
+            # carried no coordinates. An emergency without a place is an
+            # emergency that nobody can answer.
+            incident_id = None
+            opened = False
+            if self._incidents is not None:
+                incident_id, opened = await self._incidents.open(
+                    dev_eui=alert.dev_eui,
+                    event_type=alert.event_type,
+                    occurred_at=alert.occurred_at or moment,
+                    tracker_id=tracker_id,
+                    severity=alert.severity,
+                    message=alert.message,
+                    latitude=alert.latitude,
+                    longitude=alert.longitude,
+                    position_source=source,
+                    last_known_position=_last_known_of(fallback),
+                )
+
             persisted = await context.alerts.create(
                 alert.dev_eui,
                 alert.event_type,
                 occurred_at=alert.occurred_at or moment,
-                tracker_id=await self._tracker_of(context, alert),
+                tracker_id=tracker_id,
                 severity=alert.severity,
                 message=_message_of(alert, source, fallback),
                 latitude=alert.latitude,
@@ -204,6 +213,8 @@ class AlertService:
                 message=persisted.message,
                 latitude=persisted.latitude,
                 longitude=persisted.longitude,
+                position_source=source,
+                last_known_position=_last_known_of(fallback),
                 geofence_id=persisted.geofence_id,
             )
 
@@ -268,6 +279,22 @@ class AlertService:
             return alert.tracker_id
         tracker = await context.trackers.get_by_dev_eui(alert.dev_eui)
         return None if tracker is None else tracker.id
+
+
+def _last_known_of(fallback: LastKnownPosition | None) -> dict[str, Any] | None:
+    """The last known position, as the incident carries it.
+
+    The measure travels with its age: the operator reads where the subject
+    was and how old that measure is.
+    """
+    if fallback is None:
+        return None
+    return {
+        "latitude": fallback.latitude,
+        "longitude": fallback.longitude,
+        "at": iso_instant(fallback.at),
+        "ageSeconds": fallback.age_seconds,
+    }
 
 
 def _refuse_a_half_position(alert: AlertInput) -> None:

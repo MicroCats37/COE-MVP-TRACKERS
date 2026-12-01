@@ -443,6 +443,12 @@ the alerts that point at the incident, so the incident and its alerts can
 never say different things about the same report. The incident is
 **optional**: an alert that belongs to none carries a null `incident_id`.
 
+**The position of an incident** is never invented and never lost: the
+incident carries the `positionSource` — `event`, `last_known` or `unknown` —
+and the `lastKnownPosition` with the age of the measure. A SOS that arrives
+without coordinates (the GNSS failed) still leaves the operator with a place
+to send help.
+
 The alerts are not lost: `GET /alerts` still answers with the raw trail.
 
 ## The realtime channel of the alerts
