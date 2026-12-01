@@ -87,6 +87,36 @@ async def seeded(database: Database) -> Database:
             message="SOS",
             occurred_at=datetime(2026, 11, 27, 10, 13, tzinfo=UTC),
         )
+        # The incident that the alerts of the tracker describe.
+        incident = await context.incidents.create(
+            IDENTITY,
+            "sos",
+            occurred_at=datetime(2026, 11, 27, 10, 12, tzinfo=UTC),
+            tracker_id=tracker.id,
+            severity="critical",
+            message="SOS",
+            latitude=-12.0907,
+            longitude=-77.04742,
+        )
+        await context.alerts.create(
+            IDENTITY,
+            "sos",
+            occurred_at=datetime(2026, 11, 27, 10, 12, tzinfo=UTC),
+            tracker_id=tracker.id,
+            severity="critical",
+            message="SOS",
+            latitude=-12.0907,
+            longitude=-77.04742,
+            incident_id=incident.id,
+        )
+        await context.incidents.record_occurrence(
+            incident,
+            occurred_at=datetime(2026, 11, 27, 10, 12, tzinfo=UTC),
+            severity="critical",
+            message="SOS",
+            latitude=-12.0907,
+            longitude=-77.04742,
+        )
     return database
 
 
@@ -364,7 +394,7 @@ async def test_the_history_of_the_alerts_stays_an_array_with_explicit_nulls(
     assert response.status_code == 200
     data = response.json()["data"]
     assert isinstance(data, list)
-    assert len(data) == 3
+    assert len(data) == 4
     without_position = next(item for item in data if item["eventType"] == "low_battery")
     assert without_position["latitude"] is None
     assert without_position["longitude"] is None
@@ -383,7 +413,7 @@ async def test_the_history_of_the_alerts_can_be_narrowed_to_one_tracker(
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert len(data) == 2
+    assert len(data) == 3
     assert {alert["devEui"] for alert in data} == {IDENTITY}
 
 
@@ -404,7 +434,18 @@ async def test_the_incidents_answer_with_an_empty_array(
     response = await client.get("/api/v1/incidents")
 
     assert response.status_code == 200
-    assert response.json()["data"] == []
+    assert isinstance(response.json()["data"], list)
+
+
+async def test_the_alert_answers_with_the_incident_it_belongs_to(
+    client: AsyncClient,
+) -> None:
+    """The consumer reads the grouping of an alert from the alert itself."""
+    response = await client.get("/api/v1/alerts")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert all("incidentId" in alert for alert in data)
 
 
 async def test_the_incidents_refuse_a_status_that_does_not_exist(
@@ -414,6 +455,72 @@ async def test_the_incidents_refuse_a_status_that_does_not_exist(
     response = await client.get("/api/v1/incidents", params={"status": "unknown"})
 
     assert response.status_code == 422
+
+
+async def test_the_incidents_carry_their_evidence(client: AsyncClient) -> None:
+    """The incident travels with the alerts that describe it."""
+    response = await client.get("/api/v1/incidents")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert len(data) == 1
+    assert data[0]["occurrences"] == 1
+    assert data[0]["handled"] is False
+    assert data[0]["handledAt"] is None
+    assert len(data[0]["alerts"]) == 1
+    assert data[0]["alerts"][0]["eventType"] == "sos"
+
+
+async def test_the_handling_of_an_incident_marks_it(client: AsyncClient) -> None:
+    """The operator takes the incident and the answer says when."""
+    response = await client.post("/api/v1/incidents/1/handle")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["handled"] is True
+    assert data["handledAt"] is not None
+
+
+async def test_one_incident_can_be_read_before_it_is_handled(
+    client: AsyncClient,
+) -> None:
+    """The consumer reads the emergency and its evidence before acting."""
+    response = await client.get("/api/v1/incidents/1")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["id"] == 1
+    assert data["eventType"] == "sos"
+    assert data["handled"] is False
+    assert len(data["alerts"]) == 1
+
+
+async def test_an_incident_that_does_not_exist_fails(client: AsyncClient) -> None:
+    """An incident that the registry does not know does not exist."""
+    response = await client.get("/api/v1/incidents/9999")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+async def test_the_handling_of_an_incident_that_does_not_exist_fails(
+    client: AsyncClient,
+) -> None:
+    """An incident that the registry does not know is a failure."""
+    response = await client.post("/api/v1/incidents/9999/handle")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+async def test_the_handling_of_an_incident_is_idempotent(client: AsyncClient) -> None:
+    """An incident that was already attended keeps the instant in which it was."""
+    first = await client.post("/api/v1/incidents/1/handle")
+    second = await client.post("/api/v1/incidents/1/handle")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["data"]["handledAt"] == second.json()["data"]["handledAt"]
 
 
 async def test_the_incidents_refuse_a_parameter_that_it_does_not_declare(

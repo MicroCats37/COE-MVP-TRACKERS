@@ -326,3 +326,33 @@ async def test_the_channel_grows_the_incident_with_the_next_report(
     incident = message["incident"]
     assert incident["occurrences"] == 2
     assert len(incident["alerts"]) == 2
+
+
+async def test_the_channel_carries_the_handling_of_an_incident(
+    settings: Settings,
+    database: Database,
+    telemetry: InfluxTelemetryRepository,
+) -> None:
+    """The operator takes the incident and the channel says so."""
+    manager = AlertConnectionManager()
+    application = create_app(settings, database=database, telemetry=telemetry, realtime=manager)
+
+    async with application.router.lifespan_context(application):
+        probe = WebSocketProbe(application)
+        await probe.open()
+        try:
+            await _wait_for_connections(manager, 1)
+            await application.state.alert_service.register(
+                AlertInput(dev_eui=IDENTITY, event_type="sos", occurred_at=OCCURRED_AT)
+            )
+            await probe.receive_text()
+            await probe.receive_text()
+            incident = await application.state.incident_service.handle(1)
+            message = json.loads(await probe.receive_text())
+        finally:
+            await probe.close()
+
+    assert message["type"] == "incident.handled"
+    assert message["incident"]["handled"] is True
+    assert message["incident"]["handledAt"] is not None
+    assert message["incident"]["id"] == incident.incident.id

@@ -107,6 +107,22 @@ class CoeQueries:
             return await self._context.alerts.list_recent(limit=limit)
         return await self._context.alerts.list_by_dev_eui(dev_eui, limit=limit)
 
+    async def incident(
+        self,
+        incident_id: int,
+    ) -> tuple[Incident, tuple[AlertEvent, ...]]:
+        """One incident, with the alerts that describe it.
+
+        An incident that the registry does not know does not exist for the
+        console, and the route answers with a failure and not with an empty
+        incident.
+        """
+        incident = await self._context.incidents.get_by_id(incident_id)
+        if incident is None:
+            raise ResourceNotFoundError(f"There is no incident with the id {incident_id}.")
+        alerts = await self._context.alerts.list_by_incident(incident_id)
+        return incident, tuple(alerts)
+
     async def incident_history(
         self,
         dev_eui: str | None,

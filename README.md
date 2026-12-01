@@ -396,7 +396,9 @@ fails.
 
 The full contract of the routes — the parameters, their bounds, the failures
 and the examples — lives in
-[`docs/api-reference.md`](docs/api-reference.md).
+[`docs/api-reference.md`](docs/api-reference.md). The **incidents** and the
+alerts that describe them have their own reference for the consumers:
+[`docs/incidents.md`](docs/incidents.md).
 
 | Route | What it answers |
 | ----- | --------------- |
@@ -408,7 +410,14 @@ and the examples — lives in
 | `GET /descriptors` | The catalog of the fields of the schema of the telemetry. |
 | `GET /alerts` | The history of the alerts, of the COE or of one tracker. |
 | `GET /incidents` | The history of the **incidents** — the grouped alerts. |
+| `GET /incidents/{id}` | One incident, with the alerts that describe it. |
+| `POST /incidents/{id}/handle` | Marks an incident as **attended** by the operator. |
 | `GET /geofences` | The geofences of the COE, with the geometry they carry. |
+
+Every route is a **read**, with one exception: `POST /incidents/{id}/handle`
+is the only route that writes, and the service does not authenticate any
+route — not that one and not the reads. The deployment lives in a private
+network and behind the reverse proxy that authenticates the client.
 
 ## The incidents of the COE
 
@@ -432,7 +441,10 @@ The rules of the grouping are the ones the console depends on:
   sustained emergency from a single report;
 - the incident is **closed** when the next report of the tracker arrives
   **without** the alarm. The tracker reports every minute, so the silence of
-  the alarm is told by the reports that arrive without it.
+  the alarm is told by the reports that arrive without it;
+- the incident is **handled** when the operator takes it. The field is
+  optional — an incident that nobody attended carries a null `handled_at` —
+  and it says **when** it was attended, not only that it was.
 
 There is **no maximum** of incidents and no maximum of occurrences: an alarm
 that never stops is one incident that keeps growing.
@@ -459,13 +471,13 @@ The console listens to the events of the COE on a WebSocket:
 ws://<host>/api/v1/ws/alerts
 ```
 
-The channel only **delivers**. It carries **three kinds of message** and the
+The channel only **delivers**. It carries **four kinds of message** and the
 `type` of the message tells them apart: `alert.created` is the alert that
-was persisted, `incident.opened` and `incident.updated` are the incident
-that the alert produced, and `tracker.refreshed` is the state of a tracker
-that the deployment confirmed. The message of the alert did not change, so a
-consumer that reads the type of the message keeps reading the alerts exactly
-as it did before.
+was persisted, `incident.opened`, `incident.updated` and `incident.handled`
+are the incident that the alert produced and the one that the operator took,
+and `tracker.refreshed` is the state of a tracker that the deployment
+confirmed. The message of the alert did not change, so a consumer that reads
+the type of the message keeps reading the alerts exactly as it did before.
 
 The full contract of the channel — the URL, the lifecycle, the absence of a
 snapshot and the payloads of the messages — lives in

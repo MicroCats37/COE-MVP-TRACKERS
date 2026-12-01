@@ -30,6 +30,7 @@ Then read what you need:
 | The list of the routes | [Route index](#route-index) |
 | The parameters of a route | [HTTP routes](#http-routes) |
 | The live channel | [The WebSocket](#the-websocket-channel) |
+| The incidents and their alerts | [`incidents.md`](incidents.md) — the contract for the consumers |
 | Why an answer is empty or null | [Data semantics and traps](#data-semantics-and-traps) |
 | Why it is broken right now | [Operational caveats](#operational-caveats) |
 
@@ -47,9 +48,11 @@ Then read what you need:
 | The realtime channel | `{API_PREFIX}/ws/alerts` | **not** in the OpenAPI document |
 | CORS | only the origins of `CORS_ALLOWED_ORIGINS` | `GET`, `POST`, `OPTIONS`; no credentials |
 
-Every route of the service is a **read**. There is no route that writes: the
-context of the COE is written by the seed command and the telemetry is written
-by the deployment.
+Every route of the service is a **read**, with **one** exception:
+`POST /api/v1/incidents/{id}/handle` marks an incident as attended by the
+operator. The context of the COE is written by the seed command, the
+telemetry is written by the deployment and the handling of an incident is
+written by the operator.
 
 ## The envelope
 
@@ -88,8 +91,8 @@ is present, it carries the fields that broke:
 | `NOT_FOUND` | 404 | a tracker that the registry does not know, or a route that does not exist (`"message": "Not Found"`) |
 | `UPSTREAM_UNAVAILABLE` | 502 | InfluxDB did not answer the query of the telemetry. `details.error` carries the failure of the client with the token of the deployment taken out |
 | `INTERNAL_ERROR` | 500 | an unexpected failure. The message is not described to the consumer; the log of the process keeps it |
-| `CONFLICT` | 409 | not produced by any route today — no route writes |
-| `UNAUTHORIZED` | 401 / 403 | not produced today — **the service does not authenticate any route** |
+| `CONFLICT` | 409 | not produced by any route today |
+| `UNAUTHORIZED` | 401 / 403 | not produced today — **the service does not authenticate any route**, and the route that writes is one of them |
 | `METHOD_NOT_ALLOWED` | 405 | a wrong method on a known path |
 | `HTTP_ERROR` | other | any other status that the framework raises |
 
@@ -108,6 +111,8 @@ Every route is a `GET`. The prefix `/api/v1` is `API_PREFIX` and may be empty.
 | `GET /api/v1/descriptors` | The catalog of the fields of the schema of the telemetry | The configuration of the deployment |
 | `GET /api/v1/alerts` | The history of the alerts | PostgreSQL |
 | `GET /api/v1/incidents` | The history of the **incidents** — the grouped alerts | PostgreSQL |
+| `GET /api/v1/incidents/{id}` | One incident, with the alerts that describe it | PostgreSQL |
+| `POST /api/v1/incidents/{id}/handle` | Marks an incident as attended by the operator | PostgreSQL |
 | `GET /api/v1/geofences` | The geofences with their geometry | PostgreSQL |
 | `WS /api/v1/ws/alerts` | The live alerts, the incidents and the refreshes of the trackers | [not in OpenAPI](#the-websocket-channel) |
 
@@ -541,6 +546,7 @@ curl -s "http://127.0.0.1:8000/api/v1/alerts?devEui=AABBCCDDEEFF0011&limit=10"
 | `severity`, `message` | `null` when the event carried none |
 | `latitude`, `longitude` | `null` when the event carried no coordinates — never `0` |
 | `geofenceId` | the fence that holds the event, `null` when the event was not in any of them |
+| `incidentId` | the incident that the alert belongs to, `null` when it belongs to none. See [`incidents.md`](incidents.md) |
 | `data` | the payload of the registration: the structured `events`, the `positionSource` and the `lastKnownPosition`. `null` for an alert that was not registered by the service |
 
 **Failures**: `422` for a parameter that the route does not declare (`dev_eui`
@@ -617,6 +623,8 @@ curl -s "http://127.0.0.1:8000/api/v1/incidents?status=open"
 | `firstOccurredAt`, `lastOccurredAt` | the span of the incident |
 | `confirmedAt` | the instant the incident reached the threshold, `null` while it did not |
 | `closedAt` | the instant the incident was closed, `null` while it is open |
+| `handled` | `true` when the operator took the incident |
+| `handledAt` | the instant in which the operator took it, `null` while nobody attended it |
 | `latitude`, `longitude` | the position of the **last** report — where the subject is now. `null` when no report carried coordinates |
 | `positionSource` | where the position comes from: `event` (the report measured it), `last_known` (the last known position of the tracker, older than the emergency) or `unknown` |
 | `lastKnownPosition` | the last known position of the tracker, with its `at` and its `ageSeconds`. It is the position of an incident whose report carried no coordinates: an emergency without a place is an emergency that nobody can answer |
@@ -646,6 +654,54 @@ trail.
 
 **Failures**: `422` for a parameter that the route does not declare and for a
 `status` that is not one of `all`, `open` or `closed`.
+
+### `GET /api/v1/incidents/{id}`
+
+One incident, with the alerts that describe it. It is the read that comes
+**before** the handling: the consumer reads the emergency and its evidence
+and then marks it as attended.
+
+No query parameters.
+
+```bash
+curl -s "http://127.0.0.1:8000/api/v1/incidents/1"
+```
+
+The answer is the **same shape** that `GET /api/v1/incidents` answers with,
+for one incident.
+
+**Failures**: `404` for an incident that the registry does not know.
+
+### `POST /api/v1/incidents/{id}/handle`
+
+Marks an incident as **attended** by the operator. It is the only route of
+the service that writes.
+
+The step is **idempotent**: an incident that was already attended keeps the
+instant in which it was, because the moment in which the operator took it is
+the one that matters.
+
+No query parameters and **no body**: the route takes the identifier of the
+incident in the path and nothing else.
+
+```bash
+curl -s -X POST "http://127.0.0.1:8000/api/v1/incidents/1/handle"
+```
+
+The answer is the **same shape** that `GET /api/v1/incidents` answers with,
+for that incident, with `handled` in `true` and `handledAt` in the instant of
+the handling.
+
+The channel publishes `incident.handled` when the handling happens, so the
+consoles that listen see it without asking for it.
+
+**Failures**: `404` for an incident that the registry does not know.
+
+> **The route is not authenticated.** The service does not authenticate any
+> route — not this one and not the reads — so anybody who reaches the port
+> of the deployment can mark an incident as attended. The deployment of the
+> COE lives in a private network and behind the reverse proxy that
+> authenticates the client; keep it that way.
 
 ### `GET /api/v1/geofences`
 
@@ -694,6 +750,8 @@ refuses it.
 | `GET /api/v1/trackers/{dev_eui}/last-values` | `field` |
 | `GET /api/v1/alerts` | `devEui`, `limit` |
 | `GET /api/v1/incidents` | `devEui`, `limit`, `status` |
+| `GET /api/v1/incidents/{id}` | none |
+| `POST /api/v1/incidents/{id}/handle` | none |
 
 The other routes — `/health`, `/trackers`, `/trackers/{dev_eui}`,
 `/descriptors`, `/geofences` — **ignore** the parameters they do not declare.
@@ -782,13 +840,14 @@ behalf and it does not resume anything.
 
 ### The messages
 
-There are **three** kinds of message and the `type` field tells them apart:
+There are **four** kinds of message and the `type` field tells them apart:
 
 | `type` | When it is published | What it carries |
 | ------ | -------------------- | --------------- |
 | `alert.created` | an alert was registered and persisted | the alert, with the context that the registration resolved |
 | `incident.opened` | an alert opened an incident that did not exist | the incident, with the alerts that describe it |
 | `incident.updated` | an alert grew an incident that was already open | the incident, with the alerts that describe it |
+| `incident.handled` | the operator took the incident | the incident, with the alerts that describe it |
 | `tracker.refreshed` | the deployment confirmed a persistence of the telemetry (a confirmation of MQTT) | the state of the tracker, as it was read from the storage |
 
 Ignore a `type` that you do not know: the channel may carry more kinds later.
@@ -821,6 +880,7 @@ Ignore a `type` that you do not know: the channel may carry more kinds later.
 | ----- | ------------- |
 | `latitude`, `longitude` | the position of the **event**, or `null` when the event carried none |
 | `geofenceId`, `geofenceName` | the fence that holds the event, `null` when the event was not in any of them |
+| `incidentId` | the incident that the alert belongs to, `null` when it belongs to none. It is the same identifier that the `incident.*` messages carry |
 | `positionSource` | `event` when the event carried a position, `last_known` when the service fell back to the position of the tracker, `unknown` when there was none |
 | `lastKnownPosition` | the last known position of the tracker, **apart** from the alert, with the instant and the age of the measure. `null` when there is none |
 | `events` | the structured events of the decoder, **as they are**: an array that keeps its fields |
@@ -886,15 +946,20 @@ The message **never invents** a position and never invents a geofence.
 The message **never invents** a value: a tracker whose position is unknown
 carries a null position.
 
-#### `incident.opened` and `incident.updated`
+#### `incident.opened`, `incident.updated` and `incident.handled`
 
 The incident is the **fact** that the operator acts upon. The type tells the
-two apart: `incident.opened` is the incident that a report opened and
-`incident.updated` is the incident that grew with another report.
+three apart: `incident.opened` is the incident that a report opened,
+`incident.updated` is the incident that grew with another report and
+`incident.handled` is the incident that the operator took.
 
 A report that repeats opens an **update** of the incident and not a second
 emergency: the console sees one fact that grows, and not a list of facts that
 are the same one.
+
+The three carry the **same body**: the incident with the alerts that
+describe it. The `id` of the incident travels with it, so a client keeps the
+incidents it already knows and updates the one that changed.
 
 ```json
 {
@@ -913,8 +978,12 @@ are the same one.
     "lastOccurredAt": "2026-11-27T10:12:00.000Z",
     "confirmedAt": null,
     "closedAt": null,
+    "handled": false,
+    "handledAt": null,
     "latitude": -12.0907,
     "longitude": -77.04742,
+    "positionSource": "event",
+    "lastKnownPosition": null,
     "geofenceId": null,
     "alerts": [
       {
@@ -949,8 +1018,9 @@ requests and it does not restrict a WebSocket connection.
 
 Do not expose the service to the internet as it is. Put it behind the reverse
 proxy of the deployment, and let the proxy be the one that authenticates the
-client. Everything the channel carries is read-only, but it carries the
-position of the brigadistas of the COE.
+client. The channel carries the position of the brigadistas of the COE and
+the route `POST /api/v1/incidents/{id}/handle` **writes**: anybody who
+reaches the port of the deployment can mark an incident as attended.
 
 ## Data semantics and traps
 

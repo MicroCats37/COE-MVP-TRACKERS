@@ -47,6 +47,10 @@ class AlertResponse(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     geofence_id: int | None = Field(default=None, alias="geofenceId")
+    # The incident that the alert belongs to. It is **optional**: an alert
+    # that belongs to none carries a null value, and the consumer reads the
+    # grouping from here.
+    incident_id: int | None = Field(default=None, alias="incidentId")
     data: dict[str, Any] | None = None
 
 
@@ -76,6 +80,7 @@ def present_alert(alert: AlertEvent) -> AlertResponse:
         latitude=alert.latitude,
         longitude=alert.longitude,
         geofence_id=alert.geofence_id,
+        incident_id=alert.incident_id,
         data=alert.data,
     )
 
@@ -125,6 +130,10 @@ class RealtimeAlertResponse(BaseModel):
     longitude: float | None = None
     geofence_id: int | None = Field(default=None, alias="geofenceId")
     geofence_name: str | None = Field(default=None, alias="geofenceName")
+    # The incident that the alert belongs to, and it is the same identifier
+    # that the `incident.opened` message carries: the client reads the
+    # grouping from the alert and matches it with the incident.
+    incident_id: int | None = Field(default=None, alias="incidentId")
     position_source: str = Field(alias="positionSource")
     last_known_position: LastKnownPositionResponse | None = Field(
         default=None, alias="lastKnownPosition"
@@ -148,6 +157,7 @@ def present_realtime_alert(registered: RegisteredAlert) -> RealtimeAlertResponse
         longitude=alert.longitude,
         geofence_id=alert.geofence_id,
         geofence_name=None if registered.geofence is None else registered.geofence.name,
+        incident_id=alert.incident_id,
         position_source=registered.position_source,
         last_known_position=None
         if position is None

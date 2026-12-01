@@ -160,6 +160,23 @@ async def test_the_alert_points_at_its_incident(
     assert alerts[0].id == registered.alerts[0].id
 
 
+async def test_the_alert_answers_with_the_incident_it_belongs_to(
+    database: Database,
+    tracker_id: int,
+) -> None:
+    """The consumer reads the grouping from the alert itself."""
+    service = _service(database)
+
+    registered = await _register(service, database, OCCURRED_AT, 1, tracker=tracker_id)
+
+    async with database.session() as session:
+        context = CoeContext.of(session)
+        alerts = await context.alerts.list_by_dev_eui(IDENTITY)
+
+    assert len(alerts) == 1
+    assert alerts[0].incident_id == registered.incident.id
+
+
 async def test_the_reports_inside_the_window_are_the_same_incident(
     database: Database,
     tracker_id: int,
@@ -443,6 +460,62 @@ async def test_an_alert_without_an_incident_is_allowed(
 
     assert alert.incident_id is None
     assert isinstance(alert, AlertEvent)
+
+
+async def test_an_incident_that_nobody_attended_is_not_handled(
+    database: Database,
+    tracker_id: int,
+) -> None:
+    """The handling is optional: an incident nobody took is not handled."""
+    service = _service(database)
+
+    registered = await _register(service, database, OCCURRED_AT, 1, tracker=tracker_id)
+
+    assert registered.incident.handled_at is None
+
+
+async def test_the_handling_of_an_incident_says_when_it_happened(
+    database: Database,
+    tracker_id: int,
+) -> None:
+    """The operator takes the incident and the instant of it is kept."""
+    service = _service(database)
+    registered = await _register(service, database, OCCURRED_AT, 1, tracker=tracker_id)
+
+    handled = await service.handle(
+        registered.incident.id,
+        at=OCCURRED_AT + timedelta(minutes=5),
+    )
+
+    assert handled.incident.handled_at == OCCURRED_AT + timedelta(minutes=5)
+    assert handled.handled is True
+
+
+async def test_the_handling_of_an_incident_is_idempotent(
+    database: Database,
+    tracker_id: int,
+) -> None:
+    """An incident that was already attended keeps the instant in which it was."""
+    service = _service(database)
+    registered = await _register(service, database, OCCURRED_AT, 1, tracker=tracker_id)
+
+    await service.handle(registered.incident.id, at=OCCURRED_AT + timedelta(minutes=5))
+    again = await service.handle(registered.incident.id, at=OCCURRED_AT + timedelta(minutes=9))
+
+    assert again.incident.handled_at == OCCURRED_AT + timedelta(minutes=5)
+
+
+async def test_the_handling_of_an_incident_that_does_not_exist_fails(
+    database: Database,
+    tracker_id: int,
+) -> None:
+    """An incident that the registry does not know does not exist."""
+    from app.errors import ResourceNotFoundError
+
+    service = _service(database)
+
+    with pytest.raises(ResourceNotFoundError):
+        await service.handle(9999)
 
 
 async def test_the_incident_carries_the_last_known_position(

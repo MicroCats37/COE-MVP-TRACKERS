@@ -623,6 +623,19 @@ class IncidentRepository:
         await self._session.refresh(incident)
         return incident
 
+    async def mark_handled(self, incident: Incident, *, at: datetime) -> Incident:
+        """Marks the incident as attended by the operator.
+
+        The step is **idempotent**: an incident that was already attended
+        keeps the instant in which it was, because the moment in which the
+        operator took it is the one that matters.
+        """
+        if incident.handled_at is None:
+            incident.handled_at = at
+            await self._session.commit()
+            await self._session.refresh(incident)
+        return incident
+
     async def close(self, incident: Incident, *, at: datetime) -> Incident:
         """Closes the incident."""
         incident.closed_at = at

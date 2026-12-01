@@ -50,6 +50,7 @@ ALERT_MESSAGE_TYPE = "alert.created"
 TRACKER_REFRESH_MESSAGE_TYPE = "tracker.refreshed"
 INCIDENT_OPENED_MESSAGE_TYPE = "incident.opened"
 INCIDENT_UPDATED_MESSAGE_TYPE = "incident.updated"
+INCIDENT_HANDLED_MESSAGE_TYPE = "incident.handled"
 
 
 class AlertConnectionManager:
@@ -144,14 +145,26 @@ def _tracker_refresh_message(refresh: TrackerRefresh) -> str:
 
 def _incident_message(registered: RegisteredIncident) -> str:
     """The message of the channel for an incident."""
-    message_type = (
-        INCIDENT_OPENED_MESSAGE_TYPE if registered.opened else INCIDENT_UPDATED_MESSAGE_TYPE
-    )
+    message_type = _incident_message_type(registered)
     payload = {
         "type": message_type,
         "incident": present_realtime_incident(registered).model_dump(mode="json", by_alias=True),
     }
     return json.dumps(payload)
+
+
+def _incident_message_type(registered: RegisteredIncident) -> str:
+    """The type of the message of an incident.
+
+    The three types tell the three moments of an incident apart: the one
+    that opened it, the one that grew it and the one that says that the
+    operator took it.
+    """
+    if registered.opened:
+        return INCIDENT_OPENED_MESSAGE_TYPE
+    if registered.handled:
+        return INCIDENT_HANDLED_MESSAGE_TYPE
+    return INCIDENT_UPDATED_MESSAGE_TYPE
 
 
 def alert_connections(websocket: WebSocket) -> AlertConnectionManager:

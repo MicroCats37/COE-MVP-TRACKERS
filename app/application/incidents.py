@@ -38,7 +38,7 @@ from app.adapters.database.models import (
     AlertEvent,
     Incident,
 )
-from app.errors import InvalidRequestError
+from app.errors import InvalidRequestError, ResourceNotFoundError
 
 # The vocabulary of the source of the position lives with the tables that
 # hold it, and the incidents use the very same one that the alerts use.
@@ -58,6 +58,7 @@ class RegisteredIncident:
     incident: Incident
     alerts: tuple[AlertEvent, ...] = ()
     opened: bool = False
+    handled: bool = False
 
 
 class IncidentPublisher(Protocol):
@@ -195,6 +196,38 @@ class IncidentService:
             incident=incident,
             alerts=tuple(alerts),
             opened=opened,
+        )
+
+        if self._publisher is not None:
+            await self._publisher.publish_incident(registered)
+
+        return registered
+
+    async def handle(
+        self,
+        incident_id: int,
+        *,
+        at: datetime | None = None,
+    ) -> RegisteredIncident:
+        """Marks an incident as attended and publishes it.
+
+        The step is idempotent: an incident that was already attended keeps
+        the instant in which it was, because the moment in which the operator
+        took it is the one that matters.
+        """
+        moment = at or datetime.now(UTC)
+        async with self._database.session() as session:
+            context = CoeContext.of(session)
+            incident = await context.incidents.get_by_id(incident_id)
+            if incident is None:
+                raise ResourceNotFoundError(f"There is no incident with the id {incident_id}.")
+            incident = await context.incidents.mark_handled(incident, at=moment)
+            alerts = await context.alerts.list_by_incident(incident.id)
+
+        registered = RegisteredIncident(
+            incident=incident,
+            alerts=tuple(alerts),
+            handled=True,
         )
 
         if self._publisher is not None:

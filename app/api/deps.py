@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.database import CoeContext, Database
 from app.adapters.influx import InfluxTelemetryRepository
+from app.application.incidents import IncidentService
 from app.application.queries import CoeQueries
 from app.config import Settings
 
@@ -17,6 +18,7 @@ __all__ = [
     "coe_context",
     "coe_queries",
     "database",
+    "incident_service",
     "session",
     "telemetry_repository",
 ]
@@ -73,3 +75,13 @@ def coe_queries(
 ) -> CoeQueries:
     """The queries of the console of the COE."""
     return CoeQueries(context, telemetry)
+
+
+def incident_service(request: Request) -> IncidentService:
+    """The service of the incidents that the application was built with.
+
+    The service is built with the process and it is the one that owns the
+    grouping of the alerts, so the route that marks an incident as attended
+    writes through the very same service that opens the incidents.
+    """
+    return request.app.state.incident_service

@@ -20,7 +20,7 @@ repositories and the seed — is the same code for the two.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -241,14 +241,22 @@ def _enable_foreign_keys(engine: AsyncEngine) -> None:
 # The index is written down when the column is **queried** by it. A column
 # of a document has no index: PostgreSQL cannot index a `json` column and
 # the service never looks one up.
-_SCHEMA_EVOLUTIONS: tuple[tuple[str, str, str, str | None], ...] = (
+#
+# The type of a column is written by a **function of the dialect**: the two
+# databases do not spell an instant the same way.
+def _datetime_of(dialect: str) -> str:
+    """The type of an instant in the dialect of the database."""
+    return "TIMESTAMP WITH TIME ZONE" if dialect == "postgresql" else "DATETIME"
+
+
+_SCHEMA_EVOLUTIONS: tuple[tuple[str, str, Callable[[str], str], str | None], ...] = (
     # The incident of an alert. The link replaced the copy of the evidence
     # that the incident used to carry inside itself: the alert points at its
     # incident and the evidence is read from the alerts.
     (
         "alerts",
         "incident_id",
-        "integer REFERENCES incidents(id) ON DELETE SET NULL",
+        lambda _dialect: "integer REFERENCES incidents(id) ON DELETE SET NULL",
         "alerts_incident_id_idx",
     ),
     # Where the position of an incident comes from, and the last known one
@@ -256,10 +264,12 @@ _SCHEMA_EVOLUTIONS: tuple[tuple[str, str, str, str | None], ...] = (
     (
         "incidents",
         "position_source",
-        "character varying(20) NOT NULL DEFAULT 'unknown'",
+        lambda _dialect: "character varying(20) NOT NULL DEFAULT 'unknown'",
         None,
     ),
-    ("incidents", "last_known_position", "JSON", None),
+    ("incidents", "last_known_position", lambda _dialect: "JSON", None),
+    # The instant in which the operator took the incident.
+    ("incidents", "handled_at", _datetime_of, None),
 )
 
 
@@ -275,15 +285,16 @@ def _evolve_schema(connection: Connection) -> None:
     """
     inspector = inspect(connection)
     tables = set(inspector.get_table_names())
+    dialect = connection.dialect.name
 
-    for table, column, declaration, index in _SCHEMA_EVOLUTIONS:
+    for table, column, declaration_of, index in _SCHEMA_EVOLUTIONS:
         if table not in tables:
             continue
         columns = {item["name"] for item in inspector.get_columns(table)}
         if column in columns:
             continue
         connection.execute(
-            text(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {declaration}'),
+            text(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {declaration_of(dialect)}'),
         )
         if index is not None:
             connection.execute(

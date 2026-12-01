@@ -354,6 +354,10 @@ class Incident(Base):
     last_occurred_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
     confirmed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # The instant in which the operator took the incident. It is **optional**:
+    # an incident that nobody attended carries a null value, and the field
+    # says **when** it was attended and not only that it was.
+    handled_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Where the position of the incident comes from: the **event** measured

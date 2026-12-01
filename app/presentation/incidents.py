@@ -70,6 +70,8 @@ class IncidentResponse(BaseModel):
     last_occurred_at: str = Field(alias="lastOccurredAt")
     confirmed_at: str | None = Field(default=None, alias="confirmedAt")
     closed_at: str | None = Field(default=None, alias="closedAt")
+    handled: bool
+    handled_at: str | None = Field(default=None, alias="handledAt")
     latitude: float | None = None
     longitude: float | None = None
     position_source: str = Field(alias="positionSource")
@@ -100,6 +102,8 @@ class RealtimeIncidentResponse(BaseModel):
     last_occurred_at: str = Field(alias="lastOccurredAt")
     confirmed_at: str | None = Field(default=None, alias="confirmedAt")
     closed_at: str | None = Field(default=None, alias="closedAt")
+    handled: bool
+    handled_at: str | None = Field(default=None, alias="handledAt")
     latitude: float | None = None
     longitude: float | None = None
     position_source: str = Field(alias="positionSource")
@@ -146,6 +150,8 @@ def present_incident(
         last_occurred_at=iso_instant(incident.last_occurred_at) or "",
         confirmed_at=iso_instant(incident.confirmed_at),
         closed_at=iso_instant(incident.closed_at),
+        handled=incident.handled_at is not None,
+        handled_at=iso_instant(incident.handled_at),
         latitude=incident.latitude,
         longitude=incident.longitude,
         position_source=incident.position_source,
@@ -173,6 +179,8 @@ def present_realtime_incident(registered: RegisteredIncident) -> RealtimeInciden
         last_occurred_at=iso_instant(incident.last_occurred_at) or "",
         confirmed_at=iso_instant(incident.confirmed_at),
         closed_at=iso_instant(incident.closed_at),
+        handled=incident.handled_at is not None,
+        handled_at=iso_instant(incident.handled_at),
         latitude=incident.latitude,
         longitude=incident.longitude,
         position_source=incident.position_source,
