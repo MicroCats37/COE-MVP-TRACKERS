@@ -139,6 +139,10 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.realtime,
         topic=settings.mqtt_confirmation_topic,
         event_window_seconds=settings.mqtt_confirmation_event_window_seconds,
+        # The service of the incidents is the one that closes them: a report
+        # that arrives **without** the alarm says that the emergency of the
+        # tracker is over, and nobody else knows that.
+        incidents=application.state.incident_service,
     )
 
     subscriber = application.state.mqtt

@@ -320,6 +320,52 @@ async def test_a_report_without_the_alarm_closes_the_incident(
     assert closed[0].incident.status == "closed"
 
 
+async def test_the_application_closes_the_incident_when_the_alarm_stops(
+    settings: Settings,
+    database: Database,
+) -> None:
+    """The application wires the closing: the service is not left without it.
+
+    The closing happens when a confirmation arrives **without** the alarm,
+    and only the application knows which service of the incidents it uses.
+    A service that was built without it leaves every incident open forever.
+    """
+    await _seed_tracker(database)
+    publisher = FakePublisher()
+    fake = FakeInflux()
+    fake.answer(LAST_VALUES, load_fixture("last_values"))
+    fake.answer(LAST_POSITION, load_fixture("last_position"))
+    fake.answer(EVENTS, load_fixture("events_history"))
+    telemetry = InfluxTelemetryRepository(fake, MAPPING, bucket="GPS")
+    application = create_app(
+        settings,
+        database=database,
+        telemetry=telemetry,
+        realtime=publisher,
+    )
+
+    async with application.router.lifespan_context(application):
+        await application.state.confirmation_service.handle(TOPIC, _payload())
+
+        async with database.session() as session:
+            context = CoeContext.of(session)
+            opened = await context.incidents.find_open(IDENTITY, "sos")
+        assert opened is not None
+
+        # The next cycle of the tracker reports no alarm.
+        fake.answer(EVENTS, load_fixture("events_without_alert"))
+        await application.state.confirmation_service.handle(
+            TOPIC,
+            _payload(savedAt="2026-11-27T10:18:30Z"),
+        )
+
+        async with database.session() as session:
+            context = CoeContext.of(session)
+            still_open = await context.incidents.find_open(IDENTITY, "sos")
+
+    assert still_open is None
+
+
 async def test_a_confirmation_that_arrives_twice_is_not_published_twice(
     database: Database,
 ) -> None:
