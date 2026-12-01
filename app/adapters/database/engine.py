@@ -237,15 +237,29 @@ def _enable_foreign_keys(engine: AsyncEngine) -> None:
 # Every step is **idempotent**: it is applied only when the column is
 # missing, and a database that was created from the models of the current
 # version never needs any of them.
-_SCHEMA_EVOLUTIONS: tuple[tuple[str, str, str], ...] = (
+#
+# The index is written down when the column is **queried** by it. A column
+# of a document has no index: PostgreSQL cannot index a `json` column and
+# the service never looks one up.
+_SCHEMA_EVOLUTIONS: tuple[tuple[str, str, str, str | None], ...] = (
     # The incident of an alert. The link replaced the copy of the evidence
     # that the incident used to carry inside itself: the alert points at its
     # incident and the evidence is read from the alerts.
-    ("alerts", "incident_id", "integer REFERENCES incidents(id) ON DELETE SET NULL"),
+    (
+        "alerts",
+        "incident_id",
+        "integer REFERENCES incidents(id) ON DELETE SET NULL",
+        "alerts_incident_id_idx",
+    ),
     # Where the position of an incident comes from, and the last known one
     # when the report carried no coordinates.
-    ("incidents", "position_source", "character varying(20) NOT NULL DEFAULT 'unknown'"),
-    ("incidents", "last_known_position", "JSON"),
+    (
+        "incidents",
+        "position_source",
+        "character varying(20) NOT NULL DEFAULT 'unknown'",
+        None,
+    ),
+    ("incidents", "last_known_position", "JSON", None),
 )
 
 
@@ -262,7 +276,7 @@ def _evolve_schema(connection: Connection) -> None:
     inspector = inspect(connection)
     tables = set(inspector.get_table_names())
 
-    for table, column, declaration in _SCHEMA_EVOLUTIONS:
+    for table, column, declaration, index in _SCHEMA_EVOLUTIONS:
         if table not in tables:
             continue
         columns = {item["name"] for item in inspector.get_columns(table)}
@@ -271,6 +285,7 @@ def _evolve_schema(connection: Connection) -> None:
         connection.execute(
             text(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {declaration}'),
         )
-        connection.execute(
-            text(f'CREATE INDEX "{table}_{column}_idx" ON "{table}" ("{column}")'),
-        )
+        if index is not None:
+            connection.execute(
+                text(f'CREATE INDEX "{index}" ON "{table}" ("{column}")'),
+            )

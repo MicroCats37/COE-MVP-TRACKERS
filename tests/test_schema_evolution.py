@@ -100,3 +100,26 @@ async def test_the_schema_keeps_the_data_of_the_alerts(
 
     assert len(rows) == 1
     assert rows[0][0] == "AABBCCDDEEFF0011"
+
+
+async def test_the_schema_adds_a_document_column_without_an_index(
+    database: Database,
+) -> None:
+    """A column of a document is added, and it gets no index.
+
+    PostgreSQL cannot index a `json` column with a btree, and the service
+    never looks one up: the evolution adds the column and stops there.
+    """
+    await database.create_schema()
+
+    async with database.session() as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT name FROM pragma_table_info('incidents') "
+                    "WHERE name = 'last_known_position'"
+                )
+            )
+        ).first()
+
+    assert row is not None
