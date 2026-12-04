@@ -216,19 +216,39 @@ class InfluxTelemetryRepository:
     async def last_position(self, dev_eui: str) -> TrackerPosition | None:
         """The last known position of a tracker, or nothing.
 
-        The position is the last instant that carried the two coordinates.
-        A tracker that never reported one has no position, and the answer is
-        nothing at all instead of a position that no one measured.
+        The position is the last instant that carried the two coordinates,
+        with the flag that says that the position came from a
+        gateway. A tracker that never reported one has no position.
+
+        The position that the **tracker** measured with its own GPS is the
+        one that the console reads, and the position of the gateway is the
+        fallback: a tracker that never got a fix reports the position of the
+        gateway that heard it, and that position is not where the subject is.
         """
         identity = _identity(dev_eui)
-        flux = render_last_position(
-            self._mapping,
-            bucket=self._bucket,
-            dev_eui=identity,
-            lookback_hours=self._position_lookback_hours,
+        device = await self._read(
+            render_last_position(
+                self._mapping,
+                bucket=self._bucket,
+                dev_eui=identity,
+                lookback_hours=self._position_lookback_hours,
+                of_device=True,
+            )
         )
-        rows = await self._read(flux)
-        return map_position(rows, self._mapping, identity)
+        position = map_position(device, self._mapping, identity)
+        if position is not None:
+            return position
+
+        gateway = await self._read(
+            render_last_position(
+                self._mapping,
+                bucket=self._bucket,
+                dev_eui=identity,
+                lookback_hours=self._position_lookback_hours,
+                of_device=False,
+            )
+        )
+        return map_position(gateway, self._mapping, identity)
 
     async def _read(self, flux: str) -> list[dict[str, object]]:
         """Runs the query and answers with the columns of the rows."""

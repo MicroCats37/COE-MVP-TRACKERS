@@ -1,0 +1,15 @@
+[
+  {
+    "result": "_result",
+    "table": 0,
+    "_start": "2026-10-28T00:00:00Z",
+    "_stop": "2026-11-28T00:00:00Z",
+    "_time": "2026-11-27T09:50:00Z",
+    "_measurement": "Geolocalizadores_LoRa",
+    "devEui": "aabbccddeeff0011",
+    "latitude": -12.09061,
+    "longitude": -77.04731,
+    "altitude": 2470.5,
+    "is_gateway_location": 0.0
+  }
+]

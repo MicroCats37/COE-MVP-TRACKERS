@@ -200,12 +200,18 @@ def render_last_position(
     bucket: str,
     dev_eui: str,
     lookback_hours: int,
+    of_device: bool | None = None,
 ) -> str:
     """The query of the last known position of a tracker.
 
     Only the instants that carry **both** coordinates are a position: the
     query keeps the ones that have the two and the adapter refuses the ones
     that have one of them.
+
+    The `of_device` says **whose** position is asked for: `True` for the one
+    that the tracker measured with its own GPS and `False` for the one that
+    the gateway measured. `None` asks for either one, and it is the last
+    report of the tracker, whoever measured it.
     """
     position_fields = (
         mapping.latitude_field,
@@ -228,6 +234,16 @@ def render_last_position(
         f"  |> filter(fn: (r) => exists r.{mapping.latitude_field} "
         f"and exists r.{mapping.longitude_field})\n"
     )
+    if of_device is not None:
+        # The flag says who measured the position: `0` is the tracker and
+        # `1` is the gateway. The row that does not carry the flag is
+        # refused: a position without saying who measured it is a position
+        # that nobody can trust.
+        wanted = 0 if of_device else 1
+        query += (
+            f"  |> filter(fn: (r) => exists r.{mapping.gateway_location_field} "
+            f"and r.{mapping.gateway_location_field} == {wanted})\n"
+        )
     # `group` above creates one table per instant; merge them before choosing
     # the newest valid position across the complete lookback window.
     query += "  |> group(columns: [])\n"

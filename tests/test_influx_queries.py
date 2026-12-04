@@ -138,6 +138,44 @@ def test_the_last_position_keeps_the_instants_with_the_two_coordinates() -> None
     assert '|> last(column: "_time")' in flux
 
 
+def test_the_last_position_asks_for_the_position_of_the_device() -> None:
+    """The position that the tracker measured with its own GPS is asked for."""
+    flux = render_last_position(
+        MAPPING,
+        bucket="GPS",
+        dev_eui="aabbccddeeff0011",
+        lookback_hours=720,
+        of_device=True,
+    )
+
+    assert "exists r.is_gateway_location and r.is_gateway_location == 0" in flux
+
+
+def test_the_last_position_asks_for_the_position_of_the_gateway() -> None:
+    """The position that the gateway measured is asked for."""
+    flux = render_last_position(
+        MAPPING,
+        bucket="GPS",
+        dev_eui="aabbccddeeff0011",
+        lookback_hours=720,
+        of_device=False,
+    )
+
+    assert "exists r.is_gateway_location and r.is_gateway_location == 1" in flux
+
+
+def test_the_last_position_of_either_one_does_not_ask_who_measured_it() -> None:
+    """A position without saying who measured it is a position nobody can trust."""
+    flux = render_last_position(
+        MAPPING,
+        bucket="GPS",
+        dev_eui="aabbccddeeff0011",
+        lookback_hours=720,
+    )
+
+    assert "is_gateway_location ==" not in flux
+
+
 def test_a_value_that_is_not_an_identifier_is_escaped() -> None:
     """A value of the consumer never writes the query of the storage."""
     flux = _history(dev_eui='aabb" or true or "')

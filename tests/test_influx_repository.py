@@ -31,6 +31,10 @@ def storage() -> FakeInflux:
     fake.answer("pivot(", load_fixture("series_history"))
     fake.answer(MAPPING.events_measurement, load_fixture("events_history"))
     fake.answer("exists r.latitude", load_fixture("last_position"))
+    # The two queries of the position ask for a different one: the one that
+    # the tracker measured and the one that the gateway measured.
+    fake.answer("r.is_gateway_location == 0", load_fixture("last_position_of_device"))
+    fake.answer("r.is_gateway_location == 1", load_fixture("last_position_of_gateway"))
     fake.answer('r._field == "battery"', load_fixture("last_value"))
     return fake
 
@@ -190,8 +194,40 @@ async def test_the_last_position_answers_with_the_position(
 
     assert position is not None
     assert position.dev_eui == IDENTITY
+    assert position.latitude == -12.09061
+    assert position.longitude == -77.04731
+    assert position.is_gateway_location is False
+
+
+async def test_the_last_position_is_the_one_that_the_tracker_measured(
+    repository: InfluxTelemetryRepository,
+) -> None:
+    """The position of the tracker is the one that the console reads.
+
+    The gateway measures where **it** heard the tracker, not where the
+    subject is: a position that the tracker measured with its own GPS is the
+    position of the subject.
+    """
+    position = await repository.last_position(IDENTITY)
+
+    assert position is not None
+    assert position.is_gateway_location is False
+
+
+async def test_the_position_of_the_gateway_is_the_fallback(
+    storage: FakeInflux,
+) -> None:
+    """A tracker that never got a fix reports the position of the gateway."""
+    fake = FakeInflux()
+    fake.answer("r.is_gateway_location == 1", load_fixture("last_position_of_gateway"))
+    repository = InfluxTelemetryRepository(fake, MAPPING, bucket="GPS")
+
+    position = await repository.last_position(IDENTITY)
+
+    assert position is not None
     assert position.latitude == -12.09066
     assert position.longitude == -77.0474
+    assert position.is_gateway_location is True
 
 
 async def test_a_tracker_without_a_position_has_no_position() -> None:

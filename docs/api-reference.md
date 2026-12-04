@@ -256,6 +256,13 @@ curl -s http://127.0.0.1:8000/api/v1/trackers/AABBCCDDEEFF0011
 | `lastPosition.devEui` | **lower case** — it comes from the telemetry, not from the registry |
 | `lastPosition.isGatewayLocation` | `true` when the position came from a gateway and not from the GNSS of the tracker |
 
+**Whose position it is**: the position that the **tracker** measured with its
+own GNSS is the one that the route answers with, and the position of the
+**gateway** is the fallback. A gateway measures where **it** heard the
+tracker, not where the subject is, so it is the answer only when the tracker
+never got a fix. Both are read in the window of
+`INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30 days — by default).
+
 **Failures**:
 
 | Status | When |
