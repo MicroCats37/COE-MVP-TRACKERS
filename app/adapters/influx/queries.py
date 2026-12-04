@@ -224,7 +224,10 @@ def render_last_positions(
         f"  |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
     )
     query += _field_filter(position_fields)
-    query += '  |> group(columns: ["_time"])\n'
+    # The identity of the tracker travels with the instant: grouping by the
+    # instant alone would merge the trackers that reported at the same
+    # moment, and the pivot would lose which position belongs to whom.
+    query += f'  |> group(columns: ["_time", "{mapping.dev_eui_tag}"])\n'
     query += '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
     query += (
         f"  |> filter(fn: (r) => exists r.{mapping.latitude_field} "
