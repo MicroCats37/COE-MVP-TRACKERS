@@ -49,6 +49,10 @@ def storage() -> FakeInflux:
     fake.answer("pivot(", load_fixture("series_history"))
     fake.answer(MAPPING.events_measurement, load_fixture("events_history"))
     fake.answer("exists r.latitude", load_fixture("last_position"))
+    # The two queries of the position ask for a different one: the one that
+    # the tracker measured and the one that the gateway measured.
+    fake.answer("r.is_gateway_location == 0", load_fixture("last_position_of_device"))
+    fake.answer("r.is_gateway_location == 1", load_fixture("last_position_of_gateway"))
     fake.answer('r._field == "battery"', load_fixture("last_value"))
     return fake
 
@@ -167,8 +171,27 @@ async def test_the_detail_of_a_tracker_carries_the_people_and_the_position(
     assert data["tracker"]["devEui"] == IDENTITY
     assert data["assignments"][0]["person"]["fullName"] == "Ana Perez"
     assert data["assignments"][0]["role"] == "operadora"
-    assert data["lastPosition"]["latitude"] == -12.09066
-    assert data["lastPosition"]["at"] == "2026-11-27T10:20:00.000Z"
+    # The position that the tracker measured with its own GNSS is the one
+    # that the route answers with.
+    assert data["lastPosition"]["latitude"] == -12.09061
+    assert data["lastPosition"]["isGatewayLocation"] is False
+    assert data["lastPosition"]["at"] == "2026-11-27T09:50:00.000Z"
+
+
+async def test_the_fleet_carries_the_position_and_the_status_of_every_tracker(
+    client: AsyncClient,
+) -> None:
+    """The fleet answers with the last position and with the status."""
+    response = await client.get("/api/v1/trackers")
+
+    assert response.status_code == 200
+    tracker = response.json()["data"][0]
+    assert tracker["lastPosition"] is not None
+    assert tracker["lastPosition"]["latitude"] == -12.09061
+    assert tracker["lastPosition"]["isGatewayLocation"] is False
+    assert tracker["lastPosition"]["status"] in {"online", "offline"}
+    assert "lastValueAt" in tracker["lastPosition"]
+    assert "ageSeconds" in tracker["lastPosition"]
 
 
 async def test_a_tracker_that_does_not_exist_answers_with_a_failure(client: AsyncClient) -> None:

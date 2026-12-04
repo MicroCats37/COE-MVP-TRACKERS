@@ -23,6 +23,10 @@ from app.adapters.influx.models import (
 )
 from app.adapters.influx.schema import InfluxSchemaMapping
 from app.application.descriptors import build_descriptors
+from app.application.trackers import (
+    TRACKER_STATUS_ONLINE,
+    TrackerPresence,
+)
 from app.instants import iso_instant
 from app.presentation.alerts import present_alert, present_geofence
 from app.presentation.descriptors import present_descriptors
@@ -287,10 +291,25 @@ def test_the_last_position_carries_the_two_coordinates_and_the_instant() -> None
         is_gateway_location=True,
         at=AT,
     )
+    presence = TrackerPresence(
+        position=position,
+        status=TRACKER_STATUS_ONLINE,
+        last_value_at=AT,
+        age_seconds=12,
+    )
 
-    presented = present_position(position)
+    presented = present_position(position, presence=presence)
 
+    assert presented is not None
     assert presented.latitude == -12.09066
     assert presented.longitude == -77.0474
     assert presented.is_gateway_location is True
     assert presented.at == "2026-11-27T10:00:00.000Z"
+    assert presented.status == TRACKER_STATUS_ONLINE
+    assert presented.last_value_at == "2026-11-27T10:00:00.000Z"
+    assert presented.age_seconds == 12
+
+
+def test_a_tracker_without_a_position_has_no_position() -> None:
+    """A tracker that never reported a position has none."""
+    assert present_position(None) is None

@@ -194,6 +194,56 @@ def render_last_values(
     return query
 
 
+def render_last_positions(
+    mapping: InfluxSchemaMapping,
+    *,
+    bucket: str,
+    lookback_hours: int,
+    of_device: bool | None = None,
+) -> str:
+    """The query of the last position of **every** tracker of the fleet.
+
+    It is the query of one tracker with the identity left out: the rows are
+    grouped by the tracker that reported them, so the whole fleet is read
+    with one query instead of one per tracker.
+
+    The `of_device` says **whose** position is asked for: `True` for the one
+    that the tracker measured with its own GPS and `False` for the one that
+    the gateway measured. `None` asks for either one, and it is the last
+    report of the tracker, whoever measured it.
+    """
+    position_fields = (
+        mapping.latitude_field,
+        mapping.longitude_field,
+        mapping.altitude_field,
+        mapping.gateway_location_field,
+    )
+    query = f"from(bucket: {_literal(bucket)})\n"
+    query += f"  |> range(start: {_relative_instant(lookback_hours)})\n"
+    query += (
+        f"  |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
+    )
+    query += _field_filter(position_fields)
+    query += '  |> group(columns: ["_time"])\n'
+    query += '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
+    query += (
+        f"  |> filter(fn: (r) => exists r.{mapping.latitude_field} "
+        f"and exists r.{mapping.longitude_field})\n"
+    )
+    if of_device is not None:
+        wanted = 0 if of_device else 1
+        query += (
+            f"  |> filter(fn: (r) => exists r.{mapping.gateway_location_field} "
+            f"and r.{mapping.gateway_location_field} == {wanted})\n"
+        )
+    # One table per tracker, and the rows of every table sorted by their
+    # instant: the last row of a tracker is its newest report.
+    query += f'  |> group(columns: ["{mapping.dev_eui_tag}"])\n'
+    query += '  |> sort(columns: ["_time"], desc: false)\n'
+    query += '  |> last(column: "_time")\n'
+    return query
+
+
 def render_last_position(
     mapping: InfluxSchemaMapping,
     *,

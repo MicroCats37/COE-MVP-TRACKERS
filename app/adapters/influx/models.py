@@ -156,6 +156,12 @@ class TrackerPosition:
     The position carries both coordinates or none of them: a marker in the
     sea is worse than no marker at all. The instant is the one of the
     measurement, so the consumer can tell how old the position is.
+
+    The `last_delivery_at` is the instant of the last value that the tracker
+    **delivered**, and it is not the same fact as the instant of the
+    position: the position that the tracker measured with its own GNSS can be
+    older than the last value that it sent. The first says where the subject
+    was and the second says whether it is talking now.
     """
 
     dev_eui: str
@@ -164,3 +170,4 @@ class TrackerPosition:
     altitude: float | None = None
     is_gateway_location: bool | None = None
     at: datetime | None = None
+    last_delivery_at: datetime | None = None

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.adapters.database.models import Person, Tracker, TrackerAssignment
 from app.adapters.influx.models import TrackerPosition
 from app.application.queries import TrackerDetail
+from app.application.trackers import TRACKER_STATUS_OFFLINE, TrackerPresence
 from app.instants import iso_instant
 
 __all__ = [
@@ -30,7 +31,12 @@ __all__ = [
 
 
 class TrackerResponse(BaseModel):
-    """A tracker of the registry of the fleet."""
+    """A tracker of the registry of the fleet.
+
+    The `lastPosition` travels with it: the console paints the fleet with one
+    answer and not with one call per tracker, and the `status` of the
+    position says which trackers are talking.
+    """
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -40,6 +46,7 @@ class TrackerResponse(BaseModel):
     is_active: bool = Field(alias="isActive")
     created_at: str = Field(alias="createdAt")
     updated_at: str = Field(alias="updatedAt")
+    last_position: PositionResponse | None = Field(default=None, alias="lastPosition")
 
 
 class PersonResponse(BaseModel):
@@ -66,7 +73,13 @@ class AssignmentResponse(BaseModel):
 
 
 class PositionResponse(BaseModel):
-    """The last known position of a tracker."""
+    """The last known position of a tracker.
+
+    The `at` is the instant of the **measurement** and the `status` says
+    whether the tracker is **talking now**: they are two different facts,
+    because the position that the tracker measured with its own GNSS can be
+    days old while the tracker keeps delivering values.
+    """
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -76,6 +89,9 @@ class PositionResponse(BaseModel):
     altitude: float | None = None
     is_gateway_location: bool | None = Field(default=None, alias="isGatewayLocation")
     at: str | None = None
+    status: str = "offline"
+    last_value_at: str | None = Field(default=None, alias="lastValueAt")
+    age_seconds: int | None = Field(default=None, alias="ageSeconds")
 
 
 class TrackerDetailResponse(BaseModel):
@@ -88,7 +104,11 @@ class TrackerDetailResponse(BaseModel):
     last_position: PositionResponse | None = Field(default=None, alias="lastPosition")
 
 
-def present_tracker(tracker: Tracker) -> TrackerResponse:
+def present_tracker(
+    tracker: Tracker,
+    *,
+    presence: TrackerPresence | None = None,
+) -> TrackerResponse:
     """A tracker of the registry, as the consumer reads it."""
     return TrackerResponse(
         id=tracker.id,
@@ -97,6 +117,9 @@ def present_tracker(tracker: Tracker) -> TrackerResponse:
         is_active=tracker.is_active,
         created_at=iso_instant(tracker.created_at) or "",
         updated_at=iso_instant(tracker.updated_at) or "",
+        last_position=(
+            None if presence is None else present_position(presence.position, presence=presence)
+        ),
     )
 
 
@@ -129,8 +152,21 @@ def present_assignment(
     )
 
 
-def present_position(position: TrackerPosition) -> PositionResponse:
-    """The last known position of a tracker, as the consumer reads it."""
+def present_position(
+    position: TrackerPosition | None,
+    *,
+    presence: TrackerPresence | None = None,
+) -> PositionResponse | None:
+    """The last known position of a tracker, as the consumer reads it.
+
+    A tracker that never reported a position has none, and the answer says
+    so instead of inventing a position that nobody measured.
+
+    The `presence` carries the **status** of the tracker: the position says
+    where the subject was and the status says whether it is talking now.
+    """
+    if position is None:
+        return None
     return PositionResponse(
         dev_eui=position.dev_eui,
         latitude=position.latitude,
@@ -138,18 +174,23 @@ def present_position(position: TrackerPosition) -> PositionResponse:
         altitude=position.altitude,
         is_gateway_location=position.is_gateway_location,
         at=iso_instant(position.at),
+        status=TRACKER_STATUS_OFFLINE if presence is None else presence.status,
+        last_value_at=(None if presence is None else iso_instant(presence.last_value_at)),
+        age_seconds=None if presence is None else presence.age_seconds,
     )
 
 
 def present_tracker_detail(detail: TrackerDetail) -> TrackerDetailResponse:
     """The detail of a tracker, as the consumer reads it."""
     return TrackerDetailResponse(
-        tracker=present_tracker(detail.tracker),
+        tracker=present_tracker(detail.tracker, presence=detail.presence),
         assignments=[
             present_assignment(assignment, detail.people.get(assignment.person_id))
             for assignment in detail.assignments
         ],
         last_position=(
-            present_position(detail.last_position) if detail.last_position is not None else None
+            None
+            if detail.presence is None
+            else present_position(detail.presence.position, presence=detail.presence)
         ),
     )

@@ -137,6 +137,11 @@ class Settings(BaseSettings):
     # The largest number of instants that a history query may answer with.
     influx_history_max_limit: int = Field(default=1000, ge=1)
 
+    # The seconds after which a tracker that stopped delivering values is
+    # **offline**. The trackers of the COE report every minute, so a value
+    # that is ten minutes late means that the tracker stopped talking.
+    tracker_offline_after_seconds: int = Field(default=600, ge=30, le=86400)
+
     # --- The database of the context of the COE. ---
     # The URL of the database. The deployment reads from PostgreSQL and the
     # URL is `postgresql+asyncpg://user:password@host:5432/database`; a

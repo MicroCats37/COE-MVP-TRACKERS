@@ -17,9 +17,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.adapters.influx.models import HistoryMode, HistoryQuery
-from app.api.deps import coe_queries
+from app.api.deps import app_settings, coe_queries
 from app.api.query import enforce_query_whitelist
 from app.application.queries import CoeQueries
+from app.config import Settings
 from app.errors import InvalidRequestError
 from app.presentation.envelope import SuccessEnvelope
 from app.presentation.telemetry import (
@@ -56,15 +57,27 @@ _LAST_VALUE_QUERY = ("field",)
 )
 async def list_active_trackers(
     queries: CoeQueries = Depends(coe_queries),
+    settings: Settings = Depends(app_settings),
 ) -> SuccessEnvelope[list[TrackerResponse]]:
     """The trackers that are part of the fleet the console shows.
 
     An inactive tracker is not part of it: its history and its alerts are
     still there, but the console does not offer it as one of the active ones.
+
+    Every tracker travels with its **last position** and with the **status**
+    of that position: `online` while the tracker is delivering values and
+    `offline` when the last one that it delivered is late. The console paints
+    the fleet with one answer and not with one call per tracker.
     """
     trackers = await queries.active_trackers()
+    presences = await queries.tracker_presences(
+        offline_after_seconds=settings.tracker_offline_after_seconds,
+    )
     return SuccessEnvelope[list[TrackerResponse]](
-        data=[present_tracker(tracker) for tracker in trackers]
+        data=[
+            present_tracker(tracker, presence=presences.get(tracker.dev_eui.lower()))
+            for tracker in trackers
+        ]
     )
 
 

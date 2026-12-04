@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from app.adapters.database import CoeContext
 from app.adapters.database.models import (
@@ -26,10 +27,10 @@ from app.adapters.influx.models import (
     HistoryQuery,
     HistoryResult,
     LastValue,
-    TrackerPosition,
 )
 from app.adapters.influx.repository import InfluxTelemetryRepository
 from app.application.descriptors import TelemetryDescriptors, build_descriptors
+from app.application.trackers import TrackerPresence, tracker_presence
 from app.errors import ResourceNotFoundError
 
 __all__ = ["CoeQueries", "TrackerDetail"]
@@ -37,12 +38,12 @@ __all__ = ["CoeQueries", "TrackerDetail"]
 
 @dataclass(frozen=True)
 class TrackerDetail:
-    """The detail of a tracker: the registry, its people and its position."""
+    """The detail of a tracker: the registry, its people and its presence."""
 
     tracker: Tracker
     assignments: tuple[TrackerAssignment, ...] = ()
     people: dict[int, Person] = field(default_factory=dict)
-    last_position: TrackerPosition | None = None
+    presence: TrackerPresence | None = None
 
 
 class CoeQueries:
@@ -77,12 +78,12 @@ class CoeQueries:
             person = await self._context.people.get_by_id(assignment.person_id)
             if person is not None:
                 people[assignment.person_id] = person
-        position = await self._telemetry.last_position(tracker.dev_eui)
+        presence = (await self.tracker_presences()).get(tracker.dev_eui.lower())
         return TrackerDetail(
             tracker=tracker,
             assignments=tuple(assignments),
             people=people,
-            last_position=position,
+            presence=presence,
         )
 
     async def history(self, query: HistoryQuery) -> HistoryResult:
@@ -106,6 +107,29 @@ class CoeQueries:
         if dev_eui is None:
             return await self._context.alerts.list_recent(limit=limit)
         return await self._context.alerts.list_by_dev_eui(dev_eui, limit=limit)
+
+    async def tracker_presences(
+        self,
+        *,
+        now: datetime | None = None,
+        offline_after_seconds: int = 600,
+    ) -> dict[str, TrackerPresence]:
+        """The presence of every tracker of the fleet.
+
+        The fleet is read with three queries and not with one per tracker: the
+        position that the tracker measured, the position that the gateway
+        measured and the last value that every tracker delivered.
+        """
+        moment = now or datetime.now(UTC)
+        positions = await self._telemetry.last_positions()
+        return {
+            identity: tracker_presence(
+                position,
+                now=moment,
+                offline_after_seconds=offline_after_seconds,
+            )
+            for identity, position in positions.items()
+        }
 
     async def incident(
         self,

@@ -13,6 +13,7 @@ deployment.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from app.adapters.influx.client import FluxExecutor
@@ -29,6 +30,7 @@ from app.adapters.influx.queries import (
     render_events_history,
     render_history,
     render_last_position,
+    render_last_positions,
     render_last_value,
     render_last_values,
 )
@@ -38,6 +40,7 @@ from app.adapters.influx.results import (
     map_last_values,
     map_points,
     map_position,
+    map_positions,
     map_raw_rows,
 )
 from app.adapters.influx.schema import InfluxSchemaMapping
@@ -249,6 +252,60 @@ class InfluxTelemetryRepository:
             )
         )
         return map_position(gateway, self._mapping, identity)
+
+    async def last_positions(self) -> dict[str, TrackerPosition]:
+        """The last known position of every tracker of the fleet.
+
+        The whole fleet is read with three queries: the position that the
+        tracker measured, the position that the gateway measured and the last
+        value that every tracker delivered. Three queries for twelve trackers
+        and not one for each of them.
+        """
+        device = map_positions(
+            await self._read(
+                render_last_positions(
+                    self._mapping,
+                    bucket=self._bucket,
+                    lookback_hours=self._position_lookback_hours,
+                    of_device=True,
+                )
+            ),
+            self._mapping,
+        )
+        gateway = map_positions(
+            await self._read(
+                render_last_positions(
+                    self._mapping,
+                    bucket=self._bucket,
+                    lookback_hours=self._position_lookback_hours,
+                    of_device=False,
+                )
+            ),
+            self._mapping,
+        )
+        delivered = map_positions(
+            await self._read(
+                render_last_positions(
+                    self._mapping,
+                    bucket=self._bucket,
+                    lookback_hours=self._position_lookback_hours,
+                )
+            ),
+            self._mapping,
+        )
+
+        positions: dict[str, TrackerPosition] = {}
+        for identity, position in gateway.items():
+            positions[identity] = position
+        for identity, position in device.items():
+            positions[identity] = position
+
+        for identity, delivery in delivered.items():
+            position = positions.get(identity)
+            if position is None:
+                continue
+            positions[identity] = replace(position, last_delivery_at=delivery.at)
+        return positions
 
     async def _read(self, flux: str) -> list[dict[str, object]]:
         """Runs the query and answers with the columns of the rows."""

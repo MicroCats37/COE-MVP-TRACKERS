@@ -126,6 +126,11 @@ change of the code.
   known position of a tracker.
 - `INFLUX_HISTORY_MAX_LIMIT` — the largest number of instants that a
   history query may answer with.
+- `TRACKER_OFFLINE_AFTER_SECONDS` — after how many seconds a tracker that
+  stopped delivering values is `offline`. The trackers of the COE report every
+  minute, so the default of 600 s — ten minutes — means that a value that is
+  that late belongs to a tracker that stopped talking. The threshold is a
+  **limit**: a value that is exactly that late is already late.
 
 ### The grouping of the incidents
 
@@ -152,9 +157,17 @@ The adapter of InfluxDB answers with four reads:
   field that was never measured answers with a null value and a null instant.
 - **the last values** of every field that the tracker measured: the fields
   are the ones that the deployment writes and the adapter does not name them.
-- **the last known position** of a tracker: the last instant that carried
-  the two coordinates, with the flag that says that the position came from a
-  gateway. A tracker that never reported one has no position.
+- **the last known position** of a tracker: the position that the **tracker**
+  measured with its own GNSS, and the position of the **gateway** as the
+  fallback — a gateway measures where it heard the tracker, not where the
+  subject is. Both are read in the window of
+  `INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30 days — by default). A tracker
+  that never reported one has no position.
+- **the presence** of a tracker: its **status** — `online` while it is
+  delivering values and `offline` when the last one is late — with the
+  `lastValueAt` and the `ageSeconds` that say how late it is. The status is
+  measured against the last value that the tracker delivered and not against
+  the instant of the position.
 
 ### The confirmations of MQTT
 
@@ -402,7 +415,7 @@ alerts that describe them have their own reference for the consumers:
 
 | Route | What it answers |
 | ----- | --------------- |
-| `GET /trackers` | The **active** trackers of the fleet. An inactive tracker is not part of it. |
+| `GET /trackers` | The **active** trackers of the fleet, each with its last position and its **status** (`online` / `offline`). |
 | `GET /trackers/{devEui}` | The tracker, the people that carry it and its last known position. |
 | `GET /trackers/{devEui}/history` | The history of a tracker, in the `series` or in the `raw` mode. |
 | `GET /trackers/{devEui}/last-value` | The last value of one field, with its type and the instant of it. |

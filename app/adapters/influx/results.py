@@ -317,3 +317,27 @@ def map_position(
         is_gateway_location=_boolean_of(row.get(mapping.gateway_location_field)),
         at=_instant_of(row),
     )
+
+
+def map_positions(
+    rows: list[Mapping[str, object]],
+    mapping: InfluxSchemaMapping,
+) -> dict[str, TrackerPosition]:
+    """The last known position of every tracker that the rows describe.
+
+    The identity comes from the tag of the row, so the whole fleet is read
+    with one query and every tracker keeps its own position.
+    """
+    grouped: dict[str, list[Mapping[str, object]]] = {}
+    for row in rows:
+        identity = row.get(mapping.dev_eui_tag)
+        if not isinstance(identity, str) or not identity.strip():
+            continue
+        grouped.setdefault(identity.strip().lower(), []).append(row)
+
+    positions: dict[str, TrackerPosition] = {}
+    for identity, group in grouped.items():
+        position = map_position(group, mapping, identity)
+        if position is not None:
+            positions[identity] = position
+    return positions

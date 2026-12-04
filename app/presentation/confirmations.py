@@ -19,6 +19,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.application.confirmations import TrackerRefresh
+from app.application.trackers import TRACKER_STATUS_ONLINE, TrackerPresence
 from app.instants import iso_instant
 from app.presentation.telemetry import LastValueResponse, present_last_value
 from app.presentation.trackers import PositionResponse, present_position
@@ -39,13 +40,29 @@ class TrackerRefreshResponse(BaseModel):
 
 
 def present_tracker_refresh(refresh: TrackerRefresh) -> TrackerRefreshResponse:
-    """The state of a tracker, as the clients of the channel read it."""
+    """The state of a tracker, as the clients of the channel read it.
+
+    The tracker **just** delivered a value: it is talking, and the position
+    that travels with the refresh says so.
+    """
+    presence = (
+        None
+        if refresh.last_position is None
+        else TrackerPresence(
+            position=refresh.last_position,
+            status=TRACKER_STATUS_ONLINE,
+            last_value_at=refresh.saved_at,
+            age_seconds=0,
+        )
+    )
     return TrackerRefreshResponse(
         dev_eui=refresh.dev_eui,
         device_name=refresh.device_name,
         saved_at=iso_instant(refresh.saved_at) or "",
         last_values=[present_last_value(value) for value in refresh.last_values],
         last_position=(
-            present_position(refresh.last_position) if refresh.last_position is not None else None
+            None
+            if refresh.last_position is None
+            else present_position(refresh.last_position, presence=presence)
         ),
     )

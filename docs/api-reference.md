@@ -177,7 +177,18 @@ curl -s http://127.0.0.1:8000/api/v1/trackers
       "name": "Tracker Uno",
       "isActive": true,
       "createdAt": "2026-11-27T17:34:52.000Z",
-      "updatedAt": "2026-11-27T17:34:52.000Z"
+      "updatedAt": "2026-11-27T17:34:52.000Z",
+      "lastPosition": {
+        "devEui": "aabbccddeeff0011",
+        "latitude": -12.09061,
+        "longitude": -77.04731,
+        "altitude": 2470.5,
+        "isGatewayLocation": false,
+        "at": "2026-11-27T09:50:00.000Z",
+        "status": "online",
+        "lastValueAt": "2026-11-27T09:50:00.000Z",
+        "ageSeconds": 12
+      }
     }
   ]
 }
@@ -190,6 +201,18 @@ curl -s http://127.0.0.1:8000/api/v1/trackers
 | `name` | the name of the tracker, `null` when it has none |
 | `isActive` | whether it is part of the fleet |
 | `createdAt`, `updatedAt` | instants in UTC, ISO 8601 with `Z` |
+| `lastPosition` | the last known position of the tracker with its status, `null` when it never reported one |
+
+**The status of a tracker**: the `status` is `online` while the tracker is
+delivering values and `offline` when the last value that it delivered is
+late. The threshold is `TRACKER_OFFLINE_AFTER_SECONDS` (600 s — ten minutes
+— by default) and it is a **limit**: a value that is exactly that late is
+already late.
+
+The status is measured against the last value that the tracker **delivered**
+and not against the instant of the position: the position that the tracker
+measured with its own GNSS can be days old while the tracker keeps talking.
+`lastValueAt` and `ageSeconds` say how late the last value is.
 
 **Failures**: `422` only for a malformed request; `502` when the database does
 not answer.
@@ -238,11 +261,14 @@ curl -s http://127.0.0.1:8000/api/v1/trackers/AABBCCDDEEFF0011
     ],
     "lastPosition": {
       "devEui": "aabbccddeeff0011",
-      "latitude": -12.09066,
-      "longitude": -77.0474,
+      "latitude": -12.09061,
+      "longitude": -77.04731,
       "altitude": 2470.5,
-      "isGatewayLocation": true,
-      "at": "2026-11-27T10:20:00.000Z"
+      "isGatewayLocation": false,
+      "at": "2026-11-27T09:50:00.000Z",
+      "status": "online",
+      "lastValueAt": "2026-11-27T09:50:00.000Z",
+      "ageSeconds": 12
     }
   }
 }
@@ -262,6 +288,9 @@ own GNSS is the one that the route answers with, and the position of the
 tracker, not where the subject is, so it is the answer only when the tracker
 never got a fix. Both are read in the window of
 `INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30 days — by default).
+
+The position also carries the **status** of the tracker: `status`, and the
+`lastValueAt` and `ageSeconds` that say how late its last value is.
 
 **Failures**:
 
@@ -934,11 +963,14 @@ The message **never invents** a position and never invents a geofence.
     ],
     "lastPosition": {
       "devEui": "aabbccddeeff0011",
-      "latitude": -12.09066,
-      "longitude": -77.0474,
+      "latitude": -12.09061,
+      "longitude": -77.04731,
       "altitude": 2470.5,
-      "isGatewayLocation": true,
-      "at": "2026-11-27T10:20:00.000Z"
+      "isGatewayLocation": false,
+      "at": "2026-11-27T09:50:00.000Z",
+      "status": "online",
+      "lastValueAt": "2026-11-27T09:50:00.000Z",
+      "ageSeconds": 12
     }
   }
 }
@@ -949,6 +981,7 @@ The message **never invents** a position and never invents a geofence.
 | `savedAt` | the instant of the persistence that the deployment confirmed. The service also accepts Node-RED's `saved_at` alias. |
 | `lastValues` | the last values of the storage, with the same shape that `GET .../last-values` answers with |
 | `lastPosition` | the last known position, or `null` when the tracker has none. `devEui` is **lower case** — it comes from the telemetry |
+| `lastPosition.status` | `online` — the tracker just delivered a value, it is talking |
 
 The message **never invents** a value: a tracker whose position is unknown
 carries a null position.
