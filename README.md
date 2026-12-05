@@ -144,7 +144,7 @@ change of the code.
 
 ### The reads of the telemetry
 
-The adapter of InfluxDB answers with four reads:
+The adapter of InfluxDB answers with five reads:
 
 - **the history** of a tracker in a range of instants, in the `series` mode
   (one point per instant, with the fields it carried) or in the `raw` mode
@@ -168,6 +168,9 @@ The adapter of InfluxDB answers with four reads:
   `lastValueAt` and the `ageSeconds` that say how late it is. The status is
   measured against the last value that the tracker delivered and not against
   the instant of the position.
+- **the last position of the whole fleet**: the same read for every tracker
+  at once. The fleet is read with three queries and not with one per
+  tracker, and `GET /trackers` answers with it.
 
 ### The confirmations of MQTT
 
@@ -416,7 +419,7 @@ alerts that describe them have their own reference for the consumers:
 | Route | What it answers |
 | ----- | --------------- |
 | `GET /trackers` | The **active** trackers of the fleet, each with its last position and its **status** (`online` / `offline`). |
-| `GET /trackers/{devEui}` | The tracker, the people that carry it and its last known position. |
+| `GET /trackers/{devEui}` | The tracker, the people that carry it, its last known position and its **status** (`online` / `offline`). |
 | `GET /trackers/{devEui}/history` | The history of a tracker, in the `series` or in the `raw` mode. |
 | `GET /trackers/{devEui}/last-value` | The last value of one field, with its type and the instant of it. |
 | `GET /trackers/{devEui}/last-values` | The last values of several fields, or of every known one. |

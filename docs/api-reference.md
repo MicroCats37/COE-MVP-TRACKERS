@@ -281,6 +281,9 @@ curl -s http://127.0.0.1:8000/api/v1/trackers/AABBCCDDEEFF0011
 | `lastPosition` | the last known position, or `null` when the tracker never reported the two coordinates |
 | `lastPosition.devEui` | **lower case** — it comes from the telemetry, not from the registry |
 | `lastPosition.isGatewayLocation` | `true` when the position came from a gateway and not from the GNSS of the tracker |
+| `lastPosition.status` | `online` while the tracker is delivering values, `offline` when the last one is late |
+| `lastPosition.lastValueAt` | the instant of the last value that the tracker delivered |
+| `lastPosition.ageSeconds` | how late that last value is, in seconds |
 
 **Whose position it is**: the position that the **tracker** measured with its
 own GNSS is the one that the route answers with, and the position of the
@@ -1136,9 +1139,34 @@ configuration defines.
 | `INFLUX_LAST_VALUE_LOOKBACK_HOURS` | `168` (7 days) | the last value of a field |
 | `INFLUX_POSITION_LOOKBACK_HOURS` | `720` (30 days) | the last known position of a tracker |
 | `INFLUX_HISTORY_MAX_LIMIT` | `1000` | the largest number of instants of a history |
+| `TRACKER_OFFLINE_AFTER_SECONDS` | `600` (10 minutes) | after how long a tracker that stopped delivering values is `offline` |
 
 A tracker that stopped reporting older than the window has **no value and no
 position** — the service does not answer with a value of the past.
+
+### The status of a tracker
+
+The `status` of a position says whether the tracker is **talking**:
+
+| `status` | When |
+| -------- | ---- |
+| `online` | the last value that the tracker delivered is younger than `TRACKER_OFFLINE_AFTER_SECONDS` |
+| `offline` | the last value is that late, or the tracker never delivered one |
+
+The threshold is a **limit**: a value that is exactly
+`TRACKER_OFFLINE_AFTER_SECONDS` late is already late.
+
+The status is measured against the last value that the tracker **delivered**
+(`lastValueAt`) and not against the instant of the position (`at`): the
+position that the tracker measured with its own GNSS can be days old while
+the tracker keeps talking. The two instants answer two different questions —
+`at` says where the subject was and `lastValueAt` says whether it is
+reporting now — and `ageSeconds` says how late the last value is.
+
+> The instant of a point is the clock of the **device** that reported it. A
+> tracker whose clock is off writes its points in the wrong window and the
+> service does not see them: the deployment writes the point with the clock
+> of the reception, not with the clock of the device.
 
 ### The history
 
@@ -1172,6 +1200,8 @@ label of its own.
 | `502 UPSTREAM_UNAVAILABLE` | InfluxDB did not answer the query of the telemetry | Check `INFLUX_URL`, `INFLUX_TOKEN`, `INFLUX_ORG`, `INFLUX_BUCKET`. `error.details.error` carries the failure of the client with the token hidden |
 | `200` with an empty history | The tracker reported nothing inside the window | Widen `from`/`to`. Then check the lookback windows: the last value and the position have their own |
 | `lastPosition` is `null` | No instant carried the **two** coordinates inside the lookback | A row with a latitude and no longitude is not a position; check that the device reports both |
+| A tracker has no telemetry at all, or its data is days old | The points were written with the clock of the **device** and the device's clock is off | The deployment must write the point with the clock of the **reception**. A point with a wrong instant lands outside of every window of the service and the tracker looks silent |
+| `lastPosition.at` is days old but the `status` is `online` | The tracker had no GNSS fix and its position is the one that the **tracker** measured, which is old | It is correct: `at` is the position and `lastValueAt` is the delivery. The two answer different questions |
 | The last value is `null` | The field was not measured inside `INFLUX_LAST_VALUE_LOOKBACK_HOURS` | The field name must be the one of the deployment — read the catalog of the descriptors |
 | The channel is silent | No alert was registered. Only the events that **are** alerts are registered; a routine persistence registers none | Check `TRIGGER_MQTT` and the log of the process |
 | `tracker.refreshed` never arrives | No confirmation of persistence was received | Check the broker and the topic `trackers/+/data/saved` (exactly one wildcard) |
@@ -1194,7 +1224,11 @@ A reader that has worked through the reference can confirm:
 - [ ] The channel is `ws(s)://<host><API_PREFIX>/ws/alerts`, it is
       server → client only, and it is **not** in the OpenAPI document.
 - [ ] The channel sends **no snapshot**: the state is read over HTTP.
-- [ ] The two message types are `alert.created` and `tracker.refreshed`.
+- [ ] The message types are `alert.created`, `incident.opened`,
+      `incident.updated`, `incident.handled` and `tracker.refreshed`.
+- [ ] `GET /api/v1/trackers` carries the last position of every tracker with
+      its `status`, and the status is measured against the last value that
+      the tracker delivered.
 - [ ] The identity of a tracker is compared case-insensitively: the registry
       writes it in upper case and the telemetry in lower case.
 - [ ] Every instant is UTC, ISO 8601 with `Z`.
@@ -1203,10 +1237,11 @@ A reader that has worked through the reference can confirm:
 
 | Area | Source |
 | ---- | ------ |
-| The routes and their parameters | `app/api/trackers.py`, `app/api/descriptors.py`, `app/api/alerts.py`, `app/api/geofences.py`, `app/api/health.py`, `app/api/query.py` |
-| The channel and its messages | `app/api/realtime.py`, `app/presentation/alerts.py`, `app/presentation/confirmations.py` |
+| The routes and their parameters | `app/api/trackers.py`, `app/api/descriptors.py`, `app/api/alerts.py`, `app/api/incidents.py`, `app/api/geofences.py`, `app/api/health.py`, `app/api/query.py` |
+| The channel and its messages | `app/api/realtime.py`, `app/presentation/alerts.py`, `app/presentation/confirmations.py`, `app/presentation/incidents.py` |
 | The envelope and the failures | `app/presentation/envelope.py`, `app/errors.py`, `app/factory.py` |
 | The shapes of the answers | `app/presentation/trackers.py`, `app/presentation/telemetry.py`, `app/presentation/descriptors.py` |
+| The status of a tracker | `app/application/trackers.py` |
 | The instants and the identities | `app/instants.py`, `app/identities.py` |
 | The telemetry | `app/adapters/influx/repository.py`, `app/adapters/influx/queries.py`, `app/adapters/influx/results.py`, `app/adapters/influx/models.py` |
 | The registry | `app/adapters/database/repositories.py`, `app/application/queries.py` |

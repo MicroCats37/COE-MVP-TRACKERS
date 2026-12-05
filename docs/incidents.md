@@ -25,6 +25,7 @@ realtime channel.
 | One incident | `GET /api/v1/incidents/{id}` | the emergency and its evidence, before it is handled |
 | The handling of an incident | `POST /api/v1/incidents/{id}/handle` | marks the incident as attended by the operator |
 | The history of the alerts | `GET /api/v1/alerts` | the raw reports, one row per report |
+| The fleet | `GET /api/v1/trackers` | every tracker with its last position and its **status** (`online` / `offline`) |
 | The live channel | `ws://<host>/api/v1/ws/alerts` | `incident.opened`, `incident.updated`, `incident.handled`, `alert.created`, `tracker.refreshed` |
 
 There is **no** endpoint or WebSocket of its own for the incidents: the
@@ -378,6 +379,44 @@ and the incident does not keep a copy of its alerts. The evidence is read
 from the alerts that point at the incident, so the incident and its alerts
 can never say different things about the same report. The incident is
 **optional**: an alert that belongs to none carries a null `incident_id`.
+
+---
+
+## The position and the status of the tracker
+
+The incident carries the position of the **event** that opened it. The
+tracker carries two more facts, and they are in
+`GET /api/v1/trackers`:
+
+```jsonc
+"lastPosition": {
+  "devEui": "aabbccddeeff0011",
+  "latitude": -12.09061,
+  "longitude": -77.04731,
+  "altitude": 2470.5,
+  "isGatewayLocation": false,   // false = la midió el tracker, true = el gateway
+  "at": "2026-11-26T22:41:46.000Z",       // cuándo se midió la posición
+  "status": "online",                       // si el tracker está hablando
+  "lastValueAt": "2026-12-04T23:30:45.000Z", // cuándo entregó su último valor
+  "ageSeconds": 28
+}
+```
+
+**`at` and `lastValueAt` are two different facts.** The `at` says where the
+subject was the last time that it was measured, and it can be days old when
+the tracker does not get a GNSS fix. The `lastValueAt` says whether the
+tracker is talking **now**, and the `status` is measured against it.
+
+The position that the **tracker** measured with its own GNSS is the one that
+the route answers with, and the position of the **gateway** is the fallback:
+a gateway measures where *it* heard the tracker, not where the subject is.
+Both are read in the window of `INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30
+days — by default).
+
+The `status` is `online` while the last value that the tracker delivered is
+younger than `TRACKER_OFFLINE_AFTER_SECONDS` (600 s — ten minutes — by
+default) and `offline` when it is late. The threshold is a **limit**: a value
+that is exactly that late is already late.
 
 ---
 

@@ -194,6 +194,26 @@ async def test_the_fleet_carries_the_position_and_the_status_of_every_tracker(
     assert "ageSeconds" in tracker["lastPosition"]
 
 
+async def test_the_position_carries_exactly_the_documented_fields(
+    client: AsyncClient,
+) -> None:
+    """The shape of the position is the one that the reference documents."""
+    response = await client.get("/api/v1/trackers")
+
+    tracker = response.json()["data"][0]
+    assert set(tracker["lastPosition"]) == {
+        "devEui",
+        "latitude",
+        "longitude",
+        "altitude",
+        "isGatewayLocation",
+        "at",
+        "status",
+        "lastValueAt",
+        "ageSeconds",
+    }
+
+
 async def test_a_tracker_that_does_not_exist_answers_with_a_failure(client: AsyncClient) -> None:
     """A tracker that the registry does not know does not exist."""
     response = await client.get("/api/v1/trackers/AABBCCDDEEFF9999")
