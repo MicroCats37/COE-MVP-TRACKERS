@@ -125,7 +125,7 @@ def test_the_last_value_reads_the_field_and_the_window_of_the_lookback() -> None
 
 
 def test_the_last_positions_of_the_fleet_keep_the_two_coordinates() -> None:
-    """A position needs the latitude and the longitude."""
+    """The fleet answers with one row per instant that a tracker reported."""
     flux = render_last_positions(
         MAPPING,
         bucket="GPS",
@@ -135,9 +135,8 @@ def test_the_last_positions_of_the_fleet_keep_the_two_coordinates() -> None:
     assert "|> range(start: -720h)" in flux
     assert '|> group(columns: ["devEui", "_field"])' in flux
     assert "|> last()" in flux
-    assert "exists r.latitude and exists r.longitude" in flux
     assert '|> group(columns: ["devEui"])' in flux
-    assert '|> last(column: "_time")' in flux
+    assert '|> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")' in flux
 
 
 def test_the_last_positions_of_the_fleet_do_not_pivot_the_whole_window() -> None:

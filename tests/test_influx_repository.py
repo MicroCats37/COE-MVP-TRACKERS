@@ -31,6 +31,14 @@ def storage() -> FakeInflux:
     fake.answer("pivot(", load_fixture("series_history"))
     fake.answer(MAPPING.events_measurement, load_fixture("events_history"))
     fake.answer("exists r.latitude", load_fixture("last_position"))
+    # The instants that every tracker reported: the last value of every
+    # field, the last fix of the device and the coordinates of that instant.
+    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
+    fake.answer("r._value == 0", load_fixture("last_position_of_device"))
+    fake.answer(
+        "range(start: 2026-11-27T09:50:00Z",
+        load_fixture("last_position_of_device"),
+    )
     # The last delivery of every tracker: the last value of every field.
     fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
     # The instant of the last fix of the device, and the coordinates of that
@@ -227,7 +235,12 @@ async def test_the_position_of_the_gateway_is_the_fallback(
     # The last delivery of the tracker is the position of the gateway.
     fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position_of_gateway"))
     # The tracker never got a fix of its own.
-    fake.answer('r._field == "is_gateway_location"', [])
+    fake.answer("r._value == 0", [])
+    # The position of the gateway is read in its exact instant.
+    fake.answer(
+        "range(start: 2026-11-27T10:20:00Z",
+        load_fixture("last_position_of_gateway"),
+    )
     repository = InfluxTelemetryRepository(fake, MAPPING, bucket="GPS")
 
     position = await repository.last_position(IDENTITY)

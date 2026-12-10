@@ -88,6 +88,14 @@ def telemetry() -> InfluxTelemetryRepository:
     """The telemetry that answers with the last known position of the fixture."""
     fake = FakeInflux()
     fake.answer("exists r.latitude", load_fixture("last_position"))
+    # The instants that every tracker reported: the last value of every
+    # field, the last fix of the device and the coordinates of that instant.
+    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
+    fake.answer("r._value == 0", load_fixture("last_position_of_device"))
+    fake.answer(
+        "range(start: 2026-11-27T09:50:00Z",
+        load_fixture("last_position_of_device"),
+    )
     return InfluxTelemetryRepository(fake, MAPPING, bucket="GPS")
 
 
@@ -252,8 +260,8 @@ async def test_the_message_of_an_alert_without_a_position_invents_nothing(
     assert alert["geofenceId"] is None
     assert alert["geofenceName"] is None
     assert alert["positionSource"] == POSITION_SOURCE_LAST_KNOWN
-    assert alert["lastKnownPosition"]["latitude"] == -12.09066
-    assert alert["lastKnownPosition"]["at"] == "2026-11-27T10:20:00.000Z"
+    assert alert["lastKnownPosition"]["latitude"] == -12.09061
+    assert alert["lastKnownPosition"]["at"] == "2026-11-27T09:50:00.000Z"
     assert alert["lastKnownPosition"]["ageSeconds"] is not None
 
 

@@ -297,8 +297,11 @@ got no fix of its own. Both are read in the window of
 > the tracker without any coordinate. The service refuses that instant and
 > looks for the fix before it.
 
-The position also carries the **status** of the tracker: `status`, and the
-`lastValueAt` and `ageSeconds` that say how late its last value is.
+**Two instants, two questions**: the `at` is the instant of the **position**
+and the `lastValueAt` is the instant of the last **delivery**. They are not
+the same and they do not have to be: a tracker that got a fix an hour ago
+and keeps reporting every minute has a position from an hour ago and a
+delivery from a minute ago.
 
 **Failures**:
 

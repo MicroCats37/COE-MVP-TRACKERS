@@ -202,16 +202,16 @@ def render_last_positions(
     bucket: str,
     lookback_hours: int,
 ) -> str:
-    """The query of the last known position of **every** tracker of the fleet.
+    """The query of the last instants of **every** tracker of the fleet.
 
-    It is the query of one tracker with the identity left out, and it reads
-    the **last value of every field** of every tracker instead of every
-    point of the window: the fleet is read with one query and not with one
-    per tracker, and the pivot of the whole window — which is millions of
+    It reads the **last value of every field** of every tracker instead of
+    every point of the window: the fleet is read with one query and not with
+    one per tracker, and the pivot of the whole window — which is millions of
     rows — is never built.
 
-    The answer is the last point that carried the two coordinates, with the
-    flag that says who measured them.
+    The answer has one row per instant that a tracker reported: the newest
+    one is the **last delivery** and the newest one that carries the two
+    coordinates is the **last position**.
     """
     position_fields = (
         mapping.latitude_field,
@@ -233,13 +233,6 @@ def render_last_positions(
     # written at different instants keeps one row per instant.
     query += f'  |> group(columns: ["{mapping.dev_eui_tag}"])\n'
     query += '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
-    query += (
-        f"  |> filter(fn: (r) => exists r.{mapping.latitude_field} "
-        f"and exists r.{mapping.longitude_field})\n"
-    )
-    query += f'  |> group(columns: ["{mapping.dev_eui_tag}"])\n'
-    query += '  |> sort(columns: ["_time"], desc: false)\n'
-    query += '  |> last(column: "_time")\n'
     return query
 
 
@@ -251,15 +244,16 @@ def render_last_device_fix(
     lookback_hours: int,
     before: datetime | None = None,
 ) -> str:
-    """The query of the instant of the last fix of the **device** of a tracker.
+    """The query of the instant of the last fix that the **device** reported.
 
     The flag says that the position was **not** measured by the gateway, and
     the fix of the device is the last instant that carries it.
 
-    The flag alone does not say that the instant carried a position: a tracker
-    whose GNSS failed and whose gateway said nothing also carries the flag,
-    and that instant is not a position. The caller reads the coordinates of
-    the instant and looks further back when they are not there.
+    The flag alone does not say that the instant carried a position: a
+    tracker whose GNSS failed and whose gateway said nothing carries the flag
+    too, and that instant is not a position. The caller reads the
+    coordinates of the instant and, when they are not there, looks for the
+    fix before it.
     """
     query = f"from(bucket: {_literal(bucket)})\n"
     query += f"  |> range(start: {_relative_instant(lookback_hours)}"

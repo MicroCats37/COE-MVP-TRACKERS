@@ -417,6 +417,11 @@ A tracker whose GNSS failed **and** whose gateway said nothing carries the
 flag of the tracker without any coordinate: the service refuses that instant
 and looks for the fix before it.
 
+The `at` is the instant of the **position** and the `lastValueAt` is the
+instant of the last **delivery**: a tracker that got a fix an hour ago and
+keeps reporting every minute has a position from an hour ago and a delivery
+from a minute ago.
+
 The `status` is `online` while the last value that the tracker delivered is
 younger than `TRACKER_OFFLINE_AFTER_SECONDS` (600 s — ten minutes — by
 default) and `offline` when it is late. The threshold is a **limit**: a value

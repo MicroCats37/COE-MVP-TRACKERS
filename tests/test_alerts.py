@@ -42,7 +42,7 @@ IDENTITY = "AABBCCDDEEFF0011"
 OCCURRED_AT = datetime(2026, 11, 27, 10, 12, tzinfo=UTC)
 
 # The instant of the position of the fixture of the telemetry.
-POSITION_AT = datetime(2026, 11, 27, 10, 20, tzinfo=UTC)
+POSITION_AT = datetime(2026, 11, 27, 9, 50, tzinfo=UTC)
 
 # The instant that the age of the position is measured from.
 NOW = datetime(2026, 11, 27, 11, 0, tzinfo=UTC)
@@ -92,6 +92,14 @@ def telemetry() -> InfluxTelemetryRepository:
     """The telemetry that answers with the last known position of the fixture."""
     fake = FakeInflux()
     fake.answer("exists r.latitude", load_fixture("last_position"))
+    # The instants that every tracker reported: the last value of every
+    # field, the last fix of the device and the coordinates of that instant.
+    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
+    fake.answer("r._value == 0", load_fixture("last_position_of_device"))
+    fake.answer(
+        "range(start: 2026-11-27T09:50:00Z",
+        load_fixture("last_position_of_device"),
+    )
     return InfluxTelemetryRepository(fake, MAPPING, bucket="GPS")
 
 
@@ -194,12 +202,12 @@ async def test_an_alert_without_a_position_falls_back_to_the_last_known_position
 
     assert registered.position_source == POSITION_SOURCE_LAST_KNOWN
     assert registered.last_known_position is not None
-    assert registered.last_known_position.latitude == -12.09066
-    assert registered.last_known_position.longitude == -77.0474
+    assert registered.last_known_position.latitude == -12.09061
+    assert registered.last_known_position.longitude == -77.04731
     assert registered.last_known_position.at == POSITION_AT
-    assert registered.last_known_position.age_seconds == 2400
-    assert "40 minutes" in (registered.alert.message or "")
-    assert "2026-11-27T10:20:00.000Z" in (registered.alert.message or "")
+    assert registered.last_known_position.age_seconds == 4200
+    assert "1 hour" in (registered.alert.message or "")
+    assert "2026-11-27T09:50:00.000Z" in (registered.alert.message or "")
 
 
 async def test_the_fallback_never_fills_the_coordinates_of_the_alert(
@@ -218,8 +226,8 @@ async def test_the_fallback_never_fills_the_coordinates_of_the_alert(
     assert registered.alert.longitude is None
     assert registered.alert.geofence_id is None
     payload = registered.alert.data or {}
-    assert payload["lastKnownPosition"]["latitude"] == -12.09066
-    assert payload["lastKnownPosition"]["ageSeconds"] == 2400
+    assert payload["lastKnownPosition"]["latitude"] == -12.09061
+    assert payload["lastKnownPosition"]["ageSeconds"] == 4200
 
 
 async def test_an_alert_without_a_position_and_without_a_last_known_position_says_so(
@@ -261,7 +269,7 @@ async def test_the_message_of_the_producer_is_kept_and_the_age_is_appended(
 
     message = registered.alert.message or ""
     assert message.startswith("SOS of the tracker ")
-    assert "40 minutes" in message
+    assert "1 hour" in message
 
 
 async def test_the_alert_is_persisted_before_it_is_published(

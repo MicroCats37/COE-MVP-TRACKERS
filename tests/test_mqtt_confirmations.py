@@ -61,6 +61,14 @@ def _telemetry(events: str = "events_history") -> InfluxTelemetryRepository:
     fake.answer(LAST_VALUES, load_fixture("last_values"))
     fake.answer(LAST_POSITION, load_fixture("last_position"))
     fake.answer(EVENTS, load_fixture(events))
+    # The instants that every tracker reported, the last fix of the device
+    # and the coordinates of that exact instant.
+    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
+    fake.answer("r._value == 0", load_fixture("last_position_of_device"))
+    fake.answer(
+        "range(start: 2026-11-27T09:50:00Z",
+        load_fixture("last_position_of_device"),
+    )
     return InfluxTelemetryRepository(fake, MAPPING, bucket="GPS")
 
 
@@ -244,8 +252,8 @@ async def test_the_state_of_the_tracker_is_read_from_the_storage(
     values = {value.field_key: value.value for value in refresh.last_values}
     assert values == {"battery": 84.0, "latitude": -12.09066, "longitude": -77.0474}
     assert refresh.last_position is not None
-    assert refresh.last_position.latitude == -12.09066
-    assert refresh.last_position.longitude == -77.0474
+    assert refresh.last_position.latitude == -12.09061
+    assert refresh.last_position.longitude == -77.04731
 
 
 async def test_a_confirmation_of_an_event_that_is_an_alert_registers_it(
@@ -486,4 +494,5 @@ async def test_the_channel_carries_the_refresh_of_the_tracker(
     assert tracker["savedAt"] == "2026-11-27T10:12:30.000Z"
     values = {value["fieldKey"]: value["value"] for value in tracker["lastValues"]}
     assert values == {"battery": 84.0, "latitude": -12.09066, "longitude": -77.0474}
-    assert tracker["lastPosition"]["latitude"] == -12.09066
+    assert tracker["lastPosition"]["latitude"] == -12.09061
+    assert tracker["lastPosition"]["isGatewayLocation"] is False
