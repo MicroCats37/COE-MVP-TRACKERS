@@ -413,6 +413,10 @@ a gateway measures where *it* heard the tracker, not where the subject is.
 Both are read in the window of `INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30
 days — by default).
 
+A tracker whose GNSS failed **and** whose gateway said nothing carries the
+flag of the tracker without any coordinate: the service refuses that instant
+and looks for the fix before it.
+
 The `status` is `online` while the last value that the tracker delivered is
 younger than `TRACKER_OFFLINE_AFTER_SECONDS` (600 s — ten minutes — by
 default) and `offline` when it is late. The threshold is a **limit**: a value

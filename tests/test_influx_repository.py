@@ -31,10 +31,15 @@ def storage() -> FakeInflux:
     fake.answer("pivot(", load_fixture("series_history"))
     fake.answer(MAPPING.events_measurement, load_fixture("events_history"))
     fake.answer("exists r.latitude", load_fixture("last_position"))
-    # The two queries of the position ask for a different one: the one that
-    # the tracker measured and the one that the gateway measured.
-    fake.answer("r.is_gateway_location == 0", load_fixture("last_position_of_device"))
-    fake.answer("r.is_gateway_location == 1", load_fixture("last_position_of_gateway"))
+    # The last delivery of every tracker: the last value of every field.
+    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
+    # The instant of the last fix of the device, and the coordinates of that
+    # instant: the fix of the device is the one of the 27th of noviembre.
+    fake.answer('r._field == "is_gateway_location"', load_fixture("last_position_of_device"))
+    fake.answer(
+        "range(start: 2026-11-27T09:50:00Z",
+        load_fixture("last_position_of_device"),
+    )
     fake.answer('r._field == "battery"', load_fixture("last_value"))
     return fake
 
@@ -219,7 +224,10 @@ async def test_the_position_of_the_gateway_is_the_fallback(
 ) -> None:
     """A tracker that never got a fix reports the position of the gateway."""
     fake = FakeInflux()
-    fake.answer("r.is_gateway_location == 1", load_fixture("last_position_of_gateway"))
+    # The last delivery of the tracker is the position of the gateway.
+    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position_of_gateway"))
+    # The tracker never got a fix of its own.
+    fake.answer('r._field == "is_gateway_location"', [])
     repository = InfluxTelemetryRepository(fake, MAPPING, bucket="GPS")
 
     position = await repository.last_position(IDENTITY)

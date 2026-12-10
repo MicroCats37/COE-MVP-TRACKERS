@@ -19,7 +19,7 @@ is kept and not an answer that fails.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.adapters.influx.models import HistoryMode
 from app.adapters.influx.schema import InfluxSchemaMapping
@@ -28,9 +28,11 @@ __all__ = [
     "MAX_FIELDS_PER_INSTANT",
     "render_events_history",
     "render_history",
-    "render_last_position",
+    "render_last_device_fix",
+    "render_last_positions",
     "render_last_value",
     "render_last_values",
+    "render_position_at",
 ]
 
 # The largest number of fields that one instant of the telemetry is expected
@@ -199,18 +201,17 @@ def render_last_positions(
     *,
     bucket: str,
     lookback_hours: int,
-    of_device: bool | None = None,
 ) -> str:
-    """The query of the last position of **every** tracker of the fleet.
+    """The query of the last known position of **every** tracker of the fleet.
 
-    It is the query of one tracker with the identity left out: the rows are
-    grouped by the tracker that reported them, so the whole fleet is read
-    with one query instead of one per tracker.
+    It is the query of one tracker with the identity left out, and it reads
+    the **last value of every field** of every tracker instead of every
+    point of the window: the fleet is read with one query and not with one
+    per tracker, and the pivot of the whole window — which is millions of
+    rows — is never built.
 
-    The `of_device` says **whose** position is asked for: `True` for the one
-    that the tracker measured with its own GPS and `False` for the one that
-    the gateway measured. `None` asks for either one, and it is the last
-    report of the tracker, whoever measured it.
+    The answer is the last point that carried the two coordinates, with the
+    flag that says who measured them.
     """
     position_fields = (
         mapping.latitude_field,
@@ -224,47 +225,68 @@ def render_last_positions(
         f"  |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
     )
     query += _field_filter(position_fields)
-    # The identity of the tracker travels with the instant: grouping by the
-    # instant alone would merge the trackers that reported at the same
-    # moment, and the pivot would lose which position belongs to whom.
-    query += f'  |> group(columns: ["_time", "{mapping.dev_eui_tag}"])\n'
+    # The last value of every field of every tracker: one row per tracker and
+    # field instead of one row per point of the window.
+    query += f'  |> group(columns: ["{mapping.dev_eui_tag}", "_field"])\n'
+    query += "  |> last()\n"
+    # The pivot gathers the fields of an instant: a tracker whose fields were
+    # written at different instants keeps one row per instant.
+    query += f'  |> group(columns: ["{mapping.dev_eui_tag}"])\n'
     query += '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
     query += (
         f"  |> filter(fn: (r) => exists r.{mapping.latitude_field} "
         f"and exists r.{mapping.longitude_field})\n"
     )
-    if of_device is not None:
-        wanted = 0 if of_device else 1
-        query += (
-            f"  |> filter(fn: (r) => exists r.{mapping.gateway_location_field} "
-            f"and r.{mapping.gateway_location_field} == {wanted})\n"
-        )
-    # One table per tracker, and the rows of every table sorted by their
-    # instant: the last row of a tracker is its newest report.
     query += f'  |> group(columns: ["{mapping.dev_eui_tag}"])\n'
     query += '  |> sort(columns: ["_time"], desc: false)\n'
     query += '  |> last(column: "_time")\n'
     return query
 
 
-def render_last_position(
+def render_last_device_fix(
     mapping: InfluxSchemaMapping,
     *,
     bucket: str,
     dev_eui: str,
     lookback_hours: int,
-    of_device: bool | None = None,
+    before: datetime | None = None,
 ) -> str:
-    """The query of the last known position of a tracker.
+    """The query of the instant of the last fix of the **device** of a tracker.
 
-    Only the instants that carry **both** coordinates are a position: the
-    query keeps the ones that have the two and the adapter refuses the ones
-    that have one of them.
+    The flag says that the position was **not** measured by the gateway, and
+    the fix of the device is the last instant that carries it.
 
-    The `of_device` says **whose** position is asked for: `True` for the one
-    that the tracker measured with its own GPS and `False` for the one that
-    the gateway measured. `None` asks for either one, and it is the last
-    report of the tracker, whoever measured it.
+    The flag alone does not say that the instant carried a position: a tracker
+    whose GNSS failed and whose gateway said nothing also carries the flag,
+    and that instant is not a position. The caller reads the coordinates of
+    the instant and looks further back when they are not there.
+    """
+    query = f"from(bucket: {_literal(bucket)})\n"
+    query += f"  |> range(start: {_relative_instant(lookback_hours)}"
+    query += f", stop: {_instant(before)})" if before is not None else ")"
+    query += "\n"
+    query += (
+        f"  |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
+    )
+    query += _tag_filter(mapping.dev_eui_tag, dev_eui)
+    query += f'  |> filter(fn: (r) => r._field == "{mapping.gateway_location_field}")\n'
+    query += "  |> filter(fn: (r) => r._value == 0)\n"
+    query += f'  |> group(columns: ["{mapping.dev_eui_tag}"])\n'
+    query += '  |> max(column: "_time")\n'
+    return query
+
+
+def render_position_at(
+    mapping: InfluxSchemaMapping,
+    *,
+    bucket: str,
+    dev_eui: str,
+    instant: datetime,
+) -> str:
+    """The query of the position of a tracker in one exact instant.
+
+    The window is a millisecond wide: the answer is the point of that
+    instant and nothing else.
     """
     position_fields = (
         mapping.latitude_field,
@@ -273,35 +295,15 @@ def render_last_position(
         mapping.gateway_location_field,
     )
     query = f"from(bucket: {_literal(bucket)})\n"
-    query += f"  |> range(start: {_relative_instant(lookback_hours)})\n"
+    query += (
+        f"  |> range(start: {_instant(instant)}, "
+        f"stop: {_instant(instant + timedelta(milliseconds=1))})\n"
+    )
     query += (
         f"  |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
     )
     query += _tag_filter(mapping.dev_eui_tag, dev_eui)
     query += _field_filter(position_fields)
-    # Coordinates are individual field series. Grouping by their instant lets
-    # pivot combine latitude and longitude from the same reported position.
     query += '  |> group(columns: ["_time"])\n'
     query += '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
-    query += (
-        f"  |> filter(fn: (r) => exists r.{mapping.latitude_field} "
-        f"and exists r.{mapping.longitude_field})\n"
-    )
-    if of_device is not None:
-        # The flag says who measured the position: `0` is the tracker and
-        # `1` is the gateway. The row that does not carry the flag is
-        # refused: a position without saying who measured it is a position
-        # that nobody can trust.
-        wanted = 0 if of_device else 1
-        query += (
-            f"  |> filter(fn: (r) => exists r.{mapping.gateway_location_field} "
-            f"and r.{mapping.gateway_location_field} == {wanted})\n"
-        )
-    # `group` above creates one table per instant; merge them before choosing
-    # the newest valid position across the complete lookback window.
-    query += "  |> group(columns: [])\n"
-    # The column of the last one is named: after the pivot the table does not
-    # hold a `_value` column any more, and the default of `last()` is that
-    # column.
-    query += '  |> last(column: "_time")\n'
     return query

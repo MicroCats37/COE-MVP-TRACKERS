@@ -12,8 +12,10 @@ from app.adapters.influx.queries import (
     MAX_FIELDS_PER_INSTANT,
     render_events_history,
     render_history,
-    render_last_position,
+    render_last_device_fix,
+    render_last_positions,
     render_last_value,
+    render_position_at,
 )
 from app.adapters.influx.schema import InfluxSchemaMapping
 
@@ -122,58 +124,76 @@ def test_the_last_value_reads_the_field_and_the_window_of_the_lookback() -> None
     assert '|> last(column: "_time")' in flux
 
 
-def test_the_last_position_keeps_the_instants_with_the_two_coordinates() -> None:
+def test_the_last_positions_of_the_fleet_keep_the_two_coordinates() -> None:
     """A position needs the latitude and the longitude."""
-    flux = render_last_position(
+    flux = render_last_positions(
         MAPPING,
         bucket="GPS",
-        dev_eui="aabbccddeeff0011",
         lookback_hours=720,
     )
 
     assert "|> range(start: -720h)" in flux
-    assert '|> group(columns: ["_time"])' in flux
+    assert '|> group(columns: ["devEui", "_field"])' in flux
+    assert "|> last()" in flux
     assert "exists r.latitude and exists r.longitude" in flux
-    assert "|> group(columns: [])" in flux
+    assert '|> group(columns: ["devEui"])' in flux
     assert '|> last(column: "_time")' in flux
 
 
-def test_the_last_position_asks_for_the_position_of_the_device() -> None:
-    """The position that the tracker measured with its own GPS is asked for."""
-    flux = render_last_position(
+def test_the_last_positions_of_the_fleet_do_not_pivot_the_whole_window() -> None:
+    """The fleet reads the last value of every field and not every point.
+
+    The pivot of the whole window is millions of rows and it does not
+    answer in the time of the service.
+    """
+    flux = render_last_positions(
         MAPPING,
         bucket="GPS",
-        dev_eui="aabbccddeeff0011",
         lookback_hours=720,
-        of_device=True,
     )
 
-    assert "exists r.is_gateway_location and r.is_gateway_location == 0" in flux
+    assert '|> group(columns: ["devEui", "_field"])' in flux
+    assert flux.index("|> last()") < flux.index("|> pivot(")
 
 
-def test_the_last_position_asks_for_the_position_of_the_gateway() -> None:
-    """The position that the gateway measured is asked for."""
-    flux = render_last_position(
-        MAPPING,
-        bucket="GPS",
-        dev_eui="aabbccddeeff0011",
-        lookback_hours=720,
-        of_device=False,
-    )
-
-    assert "exists r.is_gateway_location and r.is_gateway_location == 1" in flux
-
-
-def test_the_last_position_of_either_one_does_not_ask_who_measured_it() -> None:
-    """A position without saying who measured it is a position nobody can trust."""
-    flux = render_last_position(
+def test_the_last_fix_of_the_device_asks_for_the_flag_that_is_not_the_gateway() -> None:
+    """The fix of the device is the last instant that the gateway did not measure."""
+    flux = render_last_device_fix(
         MAPPING,
         bucket="GPS",
         dev_eui="aabbccddeeff0011",
         lookback_hours=720,
     )
 
-    assert "is_gateway_location ==" not in flux
+    assert 'r._field == "is_gateway_location"' in flux
+    assert "r._value == 0" in flux
+    assert '|> max(column: "_time")' in flux
+
+
+def test_the_last_fix_of_the_device_can_be_asked_before_an_instant() -> None:
+    """The search goes backwards when the last fix carried no position."""
+    flux = render_last_device_fix(
+        MAPPING,
+        bucket="GPS",
+        dev_eui="aabbccddeeff0011",
+        lookback_hours=720,
+        before=datetime(2026, 11, 27, 10, 20, tzinfo=UTC),
+    )
+
+    assert "stop: 2026-11-27T10:20:00Z" in flux
+
+
+def test_the_position_of_an_instant_reads_a_millisecond() -> None:
+    """The position of an instant is the point of that instant and nothing else."""
+    flux = render_position_at(
+        MAPPING,
+        bucket="GPS",
+        dev_eui="aabbccddeeff0011",
+        instant=datetime(2026, 11, 27, 10, 20, tzinfo=UTC),
+    )
+
+    assert "start: 2026-11-27T10:20:00Z, stop: 2026-11-27T10:20:00.001000Z" in flux
+    assert 'r["devEui"] == "aabbccddeeff0011"' in flux
 
 
 def test_a_value_that_is_not_an_identifier_is_escaped() -> None:

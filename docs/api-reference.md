@@ -289,8 +289,13 @@ curl -s http://127.0.0.1:8000/api/v1/trackers/AABBCCDDEEFF0011
 own GNSS is the one that the route answers with, and the position of the
 **gateway** is the fallback. A gateway measures where **it** heard the
 tracker, not where the subject is, so it is the answer only when the tracker
-never got a fix. Both are read in the window of
+got no fix of its own. Both are read in the window of
 `INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30 days — by default).
+
+> The flag of the deployment does not say that a position is there: a tracker
+> whose GNSS failed **and** whose gateway said nothing carries the flag of
+> the tracker without any coordinate. The service refuses that instant and
+> looks for the fix before it.
 
 The position also carries the **status** of the tracker: `status`, and the
 `lastValueAt` and `ageSeconds` that say how late its last value is.
@@ -1202,6 +1207,7 @@ label of its own.
 | `lastPosition` is `null` | No instant carried the **two** coordinates inside the lookback | A row with a latitude and no longitude is not a position; check that the device reports both |
 | A tracker has no telemetry at all, or its data is days old | The points were written with the clock of the **device** and the device's clock is off | The deployment must write the point with the clock of the **reception**. A point with a wrong instant lands outside of every window of the service and the tracker looks silent |
 | `lastPosition.at` is days old but the `status` is `online` | The tracker had no GNSS fix and its position is the one that the **tracker** measured, which is old | It is correct: `at` is the position and `lastValueAt` is the delivery. The two answer different questions |
+| A tracker shows the position of the gateway and the operator expects its own | The tracker got no fix in the window and the last fix of the device that carried coordinates is older | It is the fallback working: `isGatewayLocation` says that the position is the one of the gateway |
 | The last value is `null` | The field was not measured inside `INFLUX_LAST_VALUE_LOOKBACK_HOURS` | The field name must be the one of the deployment — read the catalog of the descriptors |
 | The channel is silent | No alert was registered. Only the events that **are** alerts are registered; a routine persistence registers none | Check `TRIGGER_MQTT` and the log of the process |
 | `tracker.refreshed` never arrives | No confirmation of persistence was received | Check the broker and the topic `trackers/+/data/saved` (exactly one wildcard) |

@@ -12,6 +12,7 @@ deployment.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -29,10 +30,11 @@ from app.adapters.influx.models import (
 from app.adapters.influx.queries import (
     render_events_history,
     render_history,
-    render_last_position,
+    render_last_device_fix,
     render_last_positions,
     render_last_value,
     render_last_values,
+    render_position_at,
 )
 from app.adapters.influx.results import (
     map_events,
@@ -89,6 +91,7 @@ class InfluxTelemetryRepository:
         position_lookback_hours: int = 720,
         max_limit: int = 1000,
         max_events: int = 500,
+        device_fix_attempts: int = 3,
     ) -> None:
         self._executor = executor
         self._mapping = mapping
@@ -97,6 +100,7 @@ class InfluxTelemetryRepository:
         self._position_lookback_hours = position_lookback_hours
         self._max_limit = max_limit
         self._max_events = max_events
+        self._device_fix_attempts = device_fix_attempts
 
     @property
     def mapping(self) -> InfluxSchemaMapping:
@@ -219,71 +223,50 @@ class InfluxTelemetryRepository:
     async def last_position(self, dev_eui: str) -> TrackerPosition | None:
         """The last known position of a tracker, or nothing.
 
-        The position is the last instant that carried the two coordinates,
-        with the flag that says that the position came from a
-        gateway. A tracker that never reported one has no position.
-
         The position that the **tracker** measured with its own GPS is the
         one that the console reads, and the position of the gateway is the
         fallback: a tracker that never got a fix reports the position of the
         gateway that heard it, and that position is not where the subject is.
+
+        The position of the tracker is searched the same way that the fleet
+        searches it, so both answer the same thing.
         """
         identity = _identity(dev_eui)
-        device = await self._read(
-            render_last_position(
-                self._mapping,
-                bucket=self._bucket,
-                dev_eui=identity,
-                lookback_hours=self._position_lookback_hours,
-                of_device=True,
-            )
+        known = map_positions(
+            await self._read(
+                render_last_positions(
+                    self._mapping,
+                    bucket=self._bucket,
+                    lookback_hours=self._position_lookback_hours,
+                )
+            ),
+            self._mapping,
         )
-        position = map_position(device, self._mapping, identity)
-        if position is not None:
-            return position
+        position = known.get(identity)
+        delivery = position.at if position is not None else None
 
-        gateway = await self._read(
-            render_last_position(
-                self._mapping,
-                bucket=self._bucket,
-                dev_eui=identity,
-                lookback_hours=self._position_lookback_hours,
-                of_device=False,
-            )
-        )
-        return map_position(gateway, self._mapping, identity)
+        device = await self._device_position(identity)
+        if device is not None:
+            return replace(device, last_delivery_at=delivery or device.at)
+
+        if position is None:
+            return None
+        return replace(position, last_delivery_at=delivery)
 
     async def last_positions(self) -> dict[str, TrackerPosition]:
         """The last known position of every tracker of the fleet.
 
-        The whole fleet is read with three queries: the position that the
-        tracker measured, the position that the gateway measured and the last
-        value that every tracker delivered. Three queries for twelve trackers
-        and not one for each of them.
+        Two reads and no more: the **last known position** of every tracker
+        and the position that the **device** measured with its own GNSS. The
+        second one is the answer when the tracker has it, and the first one
+        is the fallback.
+
+        The fleet is read with one query and not with one per tracker: the
+        last value of every field of every tracker is read instead of every
+        point of the window, and the pivot of the whole window — millions of
+        rows — is never built.
         """
-        device = map_positions(
-            await self._read(
-                render_last_positions(
-                    self._mapping,
-                    bucket=self._bucket,
-                    lookback_hours=self._position_lookback_hours,
-                    of_device=True,
-                )
-            ),
-            self._mapping,
-        )
-        gateway = map_positions(
-            await self._read(
-                render_last_positions(
-                    self._mapping,
-                    bucket=self._bucket,
-                    lookback_hours=self._position_lookback_hours,
-                    of_device=False,
-                )
-            ),
-            self._mapping,
-        )
-        delivered = map_positions(
+        known = map_positions(
             await self._read(
                 render_last_positions(
                     self._mapping,
@@ -293,19 +276,82 @@ class InfluxTelemetryRepository:
             ),
             self._mapping,
         )
+        device = await self._device_positions(known)
 
         positions: dict[str, TrackerPosition] = {}
-        for identity, position in gateway.items():
-            positions[identity] = position
+        for identity, position in known.items():
+            positions[identity] = replace(position, last_delivery_at=position.at)
         for identity, position in device.items():
-            positions[identity] = position
-
-        for identity, delivery in delivered.items():
-            position = positions.get(identity)
-            if position is None:
-                continue
-            positions[identity] = replace(position, last_delivery_at=delivery.at)
+            positions[identity] = replace(
+                position,
+                last_delivery_at=known[identity].at if identity in known else position.at,
+            )
         return positions
+
+    async def _device_positions(
+        self,
+        known: dict[str, TrackerPosition],
+    ) -> dict[str, TrackerPosition]:
+        """The position that each tracker measured with its own GNSS.
+
+        The flag of the deployment says that a position was **not** measured
+        by the gateway, but the flag alone does not say that the instant
+        carried a position: a tracker whose GNSS failed and whose gateway
+        said nothing carries the flag too, and that instant is not a
+        position. The coordinates of the instant are read and, when they are
+        not there, the fix before it is looked for.
+        """
+        identities = sorted(known)
+        found = await asyncio.gather(*(self._device_position(identity) for identity in identities))
+        return {
+            identity: position
+            for identity, position in zip(identities, found, strict=True)
+            if position is not None
+        }
+
+    async def _device_position(
+        self,
+        identity: str,
+        *,
+        before: datetime | None = None,
+    ) -> TrackerPosition | None:
+        """The last position that the device measured, or nothing.
+
+        The search goes **backwards**: the last fix of the device can be a
+        tracker that did not get a position, and the one before it is the
+        one that did.
+        """
+        for _ in range(self._device_fix_attempts):
+            rows = await self._read(
+                render_last_device_fix(
+                    self._mapping,
+                    bucket=self._bucket,
+                    dev_eui=identity,
+                    lookback_hours=self._position_lookback_hours,
+                    before=before,
+                )
+            )
+            if not rows:
+                return None
+            instant = rows[0].get("_time")
+            if not isinstance(instant, datetime):
+                return None
+            position = map_position(
+                await self._read(
+                    render_position_at(
+                        self._mapping,
+                        bucket=self._bucket,
+                        dev_eui=identity,
+                        instant=instant,
+                    )
+                ),
+                self._mapping,
+                identity,
+            )
+            if position is not None:
+                return position
+            before = instant
+        return None
 
     async def _read(self, flux: str) -> list[dict[str, object]]:
         """Runs the query and answers with the columns of the rows."""
