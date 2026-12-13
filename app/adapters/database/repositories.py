@@ -143,15 +143,22 @@ class PersonRepository:
         self,
         full_name: str,
         *,
+        dni: str,
         email: str | None = None,
         phone: str | None = None,
         quebrada: str | None = None,
         margin: str | None = None,
         geofence_id: int | None = None,
     ) -> Person:
-        """Writes a person."""
+        """Writes a person.
+
+        The DNI is **required**: it is the identity of the person and two
+        people cannot carry the same one. The phone is **optional**: the
+        roster of the deployment does not always carry one.
+        """
         person = Person(
             full_name=full_name,
+            dni=dni,
             email=email,
             phone=phone,
             quebrada=quebrada,
@@ -163,9 +170,10 @@ class PersonRepository:
             await self._session.commit()
         except IntegrityError as error:
             await self._session.rollback()
-            raise ConflictError(
-                f"A person with the phone {person.phone} already exists."
-            ) from error
+            identity = f"the DNI {person.dni}"
+            if person.phone is not None:
+                identity += f" and the phone {person.phone}"
+            raise ConflictError(f"A person with {identity} already exists.") from error
         await self._session.refresh(person)
         return person
 
@@ -174,17 +182,25 @@ class PersonRepository:
         person_id: int,
         *,
         full_name: str,
+        dni: str,
         phone: str | None,
         quebrada: str | None,
         margin: str | None,
         geofence_id: int | None,
     ) -> Person | None:
-        """Writes the attributes that the seed owns, and returns the person."""
+        """Writes the attributes that the seed owns, and returns the person.
+
+        A phone that is `None` **keeps** the one that the record carries:
+        the roster does not always carry a phone and the seed never invents
+        one — it never puts the DNI where the phone belongs.
+        """
         person = await self.get_by_id(person_id)
         if person is None:
             return None
         person.full_name = full_name
-        person.phone = phone
+        person.dni = dni
+        if phone is not None:
+            person.phone = phone
         person.quebrada = quebrada
         person.margin = margin
         person.geofence_id = geofence_id
@@ -206,12 +222,22 @@ class PersonRepository:
         result = await self._session.scalars(select(Person).where(Person.email == email))
         return result.first()
 
+    async def find_by_dni(self, dni: str) -> Person | None:
+        """A person by the DNI that identifies them, or nothing.
+
+        The DNI is the identity of a person of the COE: it is the one value
+        that tells two people apart, and it is the one the seed looks the
+        person up with.
+        """
+        result = await self._session.scalars(select(Person).where(Person.dni == dni))
+        return result.first()
+
     async def find_by_phone(self, phone: str) -> Person | None:
         """A person by the phone that reaches them, or nothing.
 
-        The phone is the identity of a brigadista of the COE: it is the one
-        value that tells two people of the seed apart, and it is the one the
-        seed looks the person up with.
+        The phone is **not** the identity of a brigadista — it is optional
+        and it is not unique once it is empty — but it is the handle that
+        finds the records that were written before the DNI existed.
         """
         result = await self._session.scalars(select(Person).where(Person.phone == phone))
         return result.first()

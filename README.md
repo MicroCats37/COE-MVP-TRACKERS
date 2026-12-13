@@ -337,39 +337,50 @@ after a change of the file of the deployment.
 | What | How many | The identity of the record |
 | ---- | -------- | -------------------------- |
 | Trackers | 12 | The `dev_eui` that the deployment reports (`2cf7f1c0825001c3` … `2cf7f1c082500202`). |
-| People | 12 | The **phone** that reaches the brigadista. |
+| People | 12 | The **DNI** that identifies the brigadista. |
 | Assignments | 12 | The pair of the tracker and the person. |
 | Geofences | The polygons of the file | The **name** of the perimeter. |
 
 The seed owns the twelve trackers it writes: it writes their name and their
 flag of activity, so a tracker that was closed by hand comes back active on
-the next seed. It writes the records it owns and it leaves the others alone:
-an assignment that an operator opened is not closed by the seed.
+the next seed. It owns the pairing of the fleet as well: a tracker of the
+fleet carries **one** person, so the seed closes the assignment that is open
+when the roster pairs the tracker with another brigadista, and it opens the
+new one. The seed never leaves two people open on the same tracker.
 
-### The pairing of the seed is provisional
+The seed also **takes over** the records of the deployment: the people of
+the previous roster and the people of this one are the same twelve records,
+and the seed writes them in place — it never writes a thirteenth person. The
+DNI finds the record, and the phone that the record carried finds it when
+the DNI is not there yet.
 
-The seed pairs the tracker `(1)` with the first brigadista of the roster,
-`(2)` with the second, and so on: that is the order the deployment reported
-the trackers in and the order the roster lists the people in. Nothing else
-says which person carries which tracker, so the pairing is **provisional**
-and the service offers no way to reassign a tracker yet.
+### The roster of the COE
 
-The roster of the COE:
+The roster says which person carries which tracker: the **suffix** of the
+tracker — the last characters of its `dev_eui` — and the DNI of the person
+that carries it. The pairing is the one that the deployment reported, and
+it is not provisional.
 
-| # | Brigadista | Phone | Quebrada | Margin |
-| - | ---------- | ----- | -------- | ------ |
-| 1 | Olga Lidia Huaringa Luyo | 959133726 | Santo Domingo | Derecha |
-| 2 | Victor Ticlla | 959437085 | Mariscal Castilla | Derecha |
-| 3 | Raúl Flores Canales | 931760090 | Señor de los Milagros | Derecha |
-| 4 | Carmen Morales Armas | 978331493 | La Ronda | Derecha |
-| 5 | Olga Eugenio Vega | 921905321 | California | Derecha |
-| 6 | Monica Caballero | 933946378 | Corrales | Izquierda |
-| 7 | Deborah Juana Rodriguez Garay | 990402542 | Carossio | Izquierda |
-| 8 | Jesus Reaño Del Carpio | 914014208 | La Libertad | Izquierda |
-| 9 | Ana Maria Lizarraga | 997412799 | San Antonio de Pedregal | Izquierda |
-| 10 | Hilda Elena Segura Churi | 986450364 | Quirio | Izquierda |
-| 11 | Cristobal Milla Bautista | 942137263 | Yanacoto | Izquierda |
-| 12 | Friola Silva Palma | 930469381 | Chacrasana | Izquierda |
+| # | Tracker | Brigadista | DNI | Quebrada | Margin |
+| - | ------- | ---------- | --- | -------- | ------ |
+| 1 | 190 | Veronica Soledad Villagaray Rojas | 80285189 | Señor de los Milagros | Derecha |
+| 2 | 24F | Carmen Morales Armas | 07655877 | La Ronda | Derecha |
+| 3 | 23E | Olga Eugenio Vega | 25700383 | California | Derecha |
+| 4 | 20E | Amelia Monica Caballero Zegrarra | 10170330 | Corrales | Izquierda |
+| 5 | 1E1 | Deborah Juana Rodriguez Garay | 16168665 | Carossio | Izquierda |
+| 6 | 26A | Iris Jesús Aponte Diaz | 09371194 | La Libertad | Izquierda |
+| 7 | 24C | Isabel Lucia Fernandez | 07661111 | San Antonio de Pedregal | Izquierda |
+| 8 | 22A | Hilda Elena Segura Churi | 07687272 | Quirio | Izquierda |
+| 9 | 214 | Bautista Cristobal Milla Vega | 10192569 | Yanacoto | Izquierda |
+| 10 | 202 | Friola Silva Palma | 40808423 | Chacrasana | Izquierda |
+| 11 | 1C3 | Cathy Huaytalla Rosales | 20721401 | Vallecito Vizcachera | Derecha |
+| 12 | 1C9 | Villanueva Villar Miranda | 07680944 | Santo Domingo | Derecha |
+
+The **phone** is optional: the roster of the deployment does not always
+carry one, and a person without a phone is a person and not an error. The
+seed never puts the DNI where the phone belongs — it writes the phone when
+the roster carries one and it leaves the phone that the record carries alone
+when it does not.
 
 ### The perimeters of the quebradas
 
@@ -396,12 +407,13 @@ KMZ, an archive that carries no document inside of it and a document that
 cannot be read are refused with a message that says why.
 
 The names of the file and the names of the roster do not always agree: the
-file writes `Q. Santo Domingo`, `LIbertad` and `Pedregal` where the roster
-writes `Santo Domingo`, `La Libertad` and `San Antonio de Pedregal`. The
+file writes `Q. Santo Domingo`, `LIbertad`, `Pedregal` and
+`El Vallecito (La Vizcachera)` where the roster writes `Santo Domingo`,
+`La Libertad`, `San Antonio de Pedregal` and `Vallecito Vizcachera`. The
 seed matches the two when one of the names holds the other, word by word,
-once the accents and the punctuation are gone. A quebrada that matches no
-fence is left without one, and a quebrada that matches two is left without
-one too: a guess is worse than an absence.
+once the accents, the punctuation and the articles are gone. A quebrada that
+matches no fence is left without one, and a quebrada that matches two is
+left without one too: a guess is worse than an absence.
 
 ## The routes of the COE
 

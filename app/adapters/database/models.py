@@ -158,18 +158,28 @@ class Person(Base):
     A person is the subject of an assignment: the console shows who carries
     a tracker and who carries it now.
 
+    The **DNI** is the identity of the person and it is **required**: it is
+    the document that says who they are, and it is what the seed looks the
+    person up with. It is written as a string because the leading zero of a
+    DNI is part of it: `07655877` is not the number `7655877`.
+
+    The **phone** is **optional**: the roster of the deployment does not
+    always carry one, and a person without a phone is a person and not an
+    error. The seed never puts the DNI where the phone belongs.
+
     A brigadista of the COE carries the business data of the seed: the
-    **phone** that reaches them, the **quebrada** they watch and the
-    **margin** of that quebrada — the *derecha* or the *izquierda* of it.
-    The `geofence_id` is the fence of that quebrada when the file of the
-    deployment holds one: the names of the file and the names of the COE do
-    not always agree, and the seed resolves them with the rule it documents.
+    **quebrada** they watch and the **margin** of that quebrada — the
+    *derecha* or the *izquierda* of it. The `geofence_id` is the fence of
+    that quebrada when the file of the deployment holds one: the names of
+    the file and the names of the COE do not always agree, and the seed
+    resolves them with the rule it documents.
     """
 
     __tablename__ = "people"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    dni: Mapped[str] = mapped_column(String(20), nullable=False, unique=True)
     email: Mapped[str | None] = mapped_column(String(160), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True)
     quebrada: Mapped[str | None] = mapped_column(String(120), nullable=True)

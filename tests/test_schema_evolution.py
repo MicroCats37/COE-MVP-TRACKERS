@@ -34,6 +34,21 @@ CREATE TABLE alerts (
 )
 """
 
+# The shape of the table of the people before it gained the DNI.
+OLD_PEOPLE = """
+CREATE TABLE people (
+    id INTEGER NOT NULL PRIMARY KEY,
+    full_name VARCHAR(160) NOT NULL,
+    email VARCHAR(160),
+    phone VARCHAR(40) UNIQUE,
+    quebrada VARCHAR(120),
+    margin VARCHAR(40),
+    geofence_id INTEGER,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
+)
+"""
+
 
 async def _columns(database: Database, table: str) -> set[str]:
     """The names of the columns of a table."""
@@ -53,6 +68,16 @@ async def old_database(tmp_path: Path) -> Database:
     database = Database.for_path(tmp_path / "old.sqlite3")
     async with database.engine.begin() as connection:
         await connection.execute(text(OLD_ALERTS))
+    yield database
+    await database.dispose()
+
+
+@pytest.fixture
+async def old_people_database(tmp_path: Path) -> Database:
+    """A database whose table of the people is of an older version."""
+    database = Database.for_path(tmp_path / "old-people.sqlite3")
+    async with database.engine.begin() as connection:
+        await connection.execute(text(OLD_PEOPLE))
     yield database
     await database.dispose()
 
@@ -123,3 +148,61 @@ async def test_the_schema_adds_a_document_column_without_an_index(
         ).first()
 
     assert row is not None
+
+
+async def test_the_schema_adds_the_dni_to_the_people(old_people_database: Database) -> None:
+    """A database of an older version gets the DNI that it lacks."""
+    assert "dni" not in await _columns(old_people_database, "people")
+
+    await old_people_database.create_schema()
+
+    assert "dni" in await _columns(old_people_database, "people")
+
+
+async def test_the_schema_fills_the_dni_of_the_people_that_are_there(
+    old_people_database: Database,
+) -> None:
+    """The people that are there keep their data and get a DNI to hold."""
+    async with old_people_database.session() as session:
+        await session.execute(
+            text(
+                "INSERT INTO people (full_name, phone, created_at, updated_at) "
+                "VALUES ('A person of the COE', '959133726', '2026-12-13T10:00:00Z', "
+                "'2026-12-13T10:00:00Z')"
+            )
+        )
+        await session.commit()
+
+    await old_people_database.create_schema()
+
+    async with old_people_database.session() as session:
+        rows = (await session.execute(text("SELECT full_name, phone, dni FROM people"))).all()
+
+    assert len(rows) == 1
+    assert rows[0][0] == "A person of the COE"
+    assert rows[0][1] == "959133726"
+    assert rows[0][2] == "PENDING-1"
+
+
+async def test_the_schema_does_nothing_when_the_dni_is_there(
+    old_people_database: Database,
+) -> None:
+    """The step is idempotent: the DNI of the people is written only once."""
+    await old_people_database.create_schema()
+
+    async with old_people_database.session() as session:
+        await session.execute(
+            text(
+                "INSERT INTO people (full_name, dni, created_at, updated_at) "
+                "VALUES ('A person of the COE', '07655877', '2026-12-13T10:00:00Z', "
+                "'2026-12-13T10:00:00Z')"
+            )
+        )
+        await session.commit()
+
+    await old_people_database.create_schema()
+
+    async with old_people_database.session() as session:
+        rows = (await session.execute(text("SELECT dni FROM people"))).all()
+
+    assert [row[0] for row in rows] == ["07655877"]

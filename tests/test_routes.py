@@ -76,7 +76,11 @@ async def seeded(database: Database) -> Database:
         context = CoeContext.of(session)
         tracker = await context.trackers.create(IDENTITY, name="Tracker Uno")
         await context.trackers.create(RETIRED, name="Tracker Retirado", is_active=False)
-        person = await context.people.create("Ana Perez", email="ana@example.org")
+        person = await context.people.create(
+            "Ana Perez",
+            dni="10203040",
+            email="ana@example.org",
+        )
         await context.assignments.assign(tracker.id, person.id, role="operadora")
         await context.geofences.create("Zona Centro", GEOMETRY)
         await context.alerts.create(

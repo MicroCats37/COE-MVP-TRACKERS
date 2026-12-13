@@ -97,7 +97,11 @@ async def test_a_person_is_written_and_read(session: AsyncSession) -> None:
     """A person is found by the email it carries."""
     repository = PersonRepository(session)
 
-    written = await repository.create("A person of the COE", email="person@coe.local")
+    written = await repository.create(
+        "A person of the COE",
+        dni="10203040",
+        email="person@coe.local",
+    )
 
     found = await repository.find_by_email("person@coe.local")
 
@@ -106,13 +110,60 @@ async def test_a_person_is_written_and_read(session: AsyncSession) -> None:
     assert found.full_name == "A person of the COE"
 
 
+async def test_a_person_is_found_by_the_dni_that_identifies_them(session: AsyncSession) -> None:
+    """The DNI is the identity of a person of the COE."""
+    repository = PersonRepository(session)
+
+    written = await repository.create("A person of the COE", dni="07655877")
+
+    found = await repository.find_by_dni("07655877")
+
+    assert found is not None
+    assert found.id == written.id
+    assert found.dni == "07655877"
+
+
+async def test_a_person_can_be_written_without_a_phone(session: AsyncSession) -> None:
+    """The phone is optional: a person without one is a person."""
+    repository = PersonRepository(session)
+
+    written = await repository.create("A person of the COE", dni="10203040")
+
+    assert written.phone is None
+
+
+async def test_a_phone_that_is_absent_keeps_the_one_of_the_record(session: AsyncSession) -> None:
+    """A roster without a phone leaves the phone of the record alone."""
+    repository = PersonRepository(session)
+
+    written = await repository.create(
+        "A person of the COE",
+        dni="10203040",
+        phone="959133726",
+    )
+
+    updated = await repository.update(
+        written.id,
+        full_name="Another name of the same person",
+        dni="10203040",
+        phone=None,
+        quebrada="La Ronda",
+        margin="Derecha",
+        geofence_id=None,
+    )
+
+    assert updated is not None
+    assert updated.phone == "959133726"
+    assert updated.full_name == "Another name of the same person"
+
+
 async def test_an_assignment_is_found_from_both_sides(session: AsyncSession) -> None:
     """The assignment of a tracker is the assignment of the person."""
     trackers = TrackerRepository(session)
     people = PersonRepository(session)
     assignments = AssignmentRepository(session)
     tracker = await trackers.create("A1B2C3D4E5F60016")
-    person = await people.create("A person of the COE")
+    person = await people.create("A person of the COE", dni="10203040")
 
     assignment = await assignments.assign(tracker.id, person.id, role="operator")
 
@@ -130,7 +181,7 @@ async def test_a_pair_that_is_already_assigned_is_refused(session: AsyncSession)
     people = PersonRepository(session)
     assignments = AssignmentRepository(session)
     tracker = await trackers.create("A1B2C3D4E5F60017")
-    person = await people.create("A person of the COE")
+    person = await people.create("A person of the COE", dni="10203041")
     tracker_id = tracker.id
     person_id = person.id
     await assignments.assign(tracker_id, person_id)
@@ -147,7 +198,7 @@ async def test_a_closed_assignment_frees_the_pair(session: AsyncSession) -> None
     people = PersonRepository(session)
     assignments = AssignmentRepository(session)
     tracker = await trackers.create("A1B2C3D4E5F60018")
-    person = await people.create("A person of the COE")
+    person = await people.create("A person of the COE", dni="10203042")
     assignment = await assignments.assign(tracker.id, person.id)
 
     closed = await assignments.unassign(assignment.id)

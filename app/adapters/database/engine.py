@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import event, inspect, text
@@ -249,27 +250,68 @@ def _datetime_of(dialect: str) -> str:
     return "TIMESTAMP WITH TIME ZONE" if dialect == "postgresql" else "DATETIME"
 
 
-_SCHEMA_EVOLUTIONS: tuple[tuple[str, str, Callable[[str], str], str | None], ...] = (
+@dataclass(frozen=True)
+class SchemaEvolution:
+    """A column that a table of the deployment gained after it was created.
+
+    The column is added first and it is filled afterwards: a column that is
+    required cannot be added to a table that holds rows without giving them
+    a value first.
+    """
+
+    table: str
+    column: str
+    declaration: Callable[[str], str]
+    index: str | None = None
+    unique: bool = False
+    backfill: Callable[[str], str] | None = None
+    required: bool = False
+
+
+_SCHEMA_EVOLUTIONS: tuple[SchemaEvolution, ...] = (
     # The incident of an alert. The link replaced the copy of the evidence
     # that the incident used to carry inside itself: the alert points at its
     # incident and the evidence is read from the alerts.
-    (
-        "alerts",
-        "incident_id",
-        lambda _dialect: "integer REFERENCES incidents(id) ON DELETE SET NULL",
-        "alerts_incident_id_idx",
+    SchemaEvolution(
+        table="alerts",
+        column="incident_id",
+        declaration=lambda _dialect: "integer REFERENCES incidents(id) ON DELETE SET NULL",
+        index="alerts_incident_id_idx",
     ),
     # Where the position of an incident comes from, and the last known one
     # when the report carried no coordinates.
-    (
-        "incidents",
-        "position_source",
-        lambda _dialect: "character varying(20) NOT NULL DEFAULT 'unknown'",
-        None,
+    SchemaEvolution(
+        table="incidents",
+        column="position_source",
+        declaration=lambda _dialect: "character varying(20) NOT NULL DEFAULT 'unknown'",
     ),
-    ("incidents", "last_known_position", lambda _dialect: "JSON", None),
+    SchemaEvolution(
+        table="incidents",
+        column="last_known_position",
+        declaration=lambda _dialect: "JSON",
+    ),
     # The instant in which the operator took the incident.
-    ("incidents", "handled_at", _datetime_of, None),
+    SchemaEvolution(
+        table="incidents",
+        column="handled_at",
+        declaration=_datetime_of,
+    ),
+    # The DNI of a person. The column is **required**, so the rows that the
+    # table already holds need a value before the column refuses the empty
+    # one: the value is a placeholder that the seed replaces with the DNI of
+    # the roster, and it is unique so that the index of the column can be
+    # built.
+    SchemaEvolution(
+        table="people",
+        column="dni",
+        declaration=lambda _dialect: "character varying(20)",
+        index="people_dni_uq",
+        unique=True,
+        backfill=lambda _dialect: (
+            "UPDATE people SET dni = 'PENDING-' || CAST(id AS TEXT) WHERE dni IS NULL"
+        ),
+        required=True,
+    ),
 )
 
 
@@ -281,22 +323,44 @@ def _evolve_schema(connection: Connection) -> None:
     it ever needed.
 
     The step is idempotent and it never touches the data: it adds what is
-    missing and leaves everything else alone.
+    missing and leaves everything else alone. The rows of a column that is
+    required are filled with a placeholder, because a column that refuses
+    the empty value cannot be added to a table that holds rows.
     """
     inspector = inspect(connection)
     tables = set(inspector.get_table_names())
     dialect = connection.dialect.name
 
-    for table, column, declaration_of, index in _SCHEMA_EVOLUTIONS:
-        if table not in tables:
+    for evolution in _SCHEMA_EVOLUTIONS:
+        if evolution.table not in tables:
             continue
-        columns = {item["name"] for item in inspector.get_columns(table)}
-        if column in columns:
+        columns = {item["name"] for item in inspector.get_columns(evolution.table)}
+        if evolution.column in columns:
             continue
         connection.execute(
-            text(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {declaration_of(dialect)}'),
+            text(
+                f'ALTER TABLE "{evolution.table}" ADD COLUMN "{evolution.column}" '
+                f"{evolution.declaration(dialect)}"
+            ),
         )
-        if index is not None:
+        if evolution.backfill is not None:
+            connection.execute(text(evolution.backfill(dialect)))
+        if evolution.required and dialect == "postgresql":
+            # PostgreSQL refuses the empty value of a required column and
+            # SQLite cannot change the nullability of a column that is
+            # already there: the table of SQLite keeps the column optional
+            # and the models refuse the empty DNI in every case.
             connection.execute(
-                text(f'CREATE INDEX "{index}" ON "{table}" ("{column}")'),
+                text(
+                    f'ALTER TABLE "{evolution.table}" '
+                    f'ALTER COLUMN "{evolution.column}" SET NOT NULL'
+                ),
+            )
+        if evolution.index is not None:
+            unique = "UNIQUE " if evolution.unique else ""
+            connection.execute(
+                text(
+                    f'CREATE {unique}INDEX "{evolution.index}" '
+                    f'ON "{evolution.table}" ("{evolution.column}")'
+                ),
             )

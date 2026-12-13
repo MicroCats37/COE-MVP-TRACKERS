@@ -94,7 +94,7 @@ async def test_the_foreign_keys_are_enforced(session: AsyncSession) -> None:
 async def test_the_assignments_of_a_tracker_go_with_it(session: AsyncSession) -> None:
     """The assignments of a tracker that is removed are removed with it."""
     tracker = Tracker(dev_eui="A1B2C3D4E5F60004")
-    person = Person(full_name="A person of the COE")
+    person = Person(full_name="A person of the COE", dni="10203040")
     session.add_all([tracker, person])
     await session.commit()
 
@@ -105,6 +105,51 @@ async def test_the_assignments_of_a_tracker_go_with_it(session: AsyncSession) ->
     await session.commit()
 
     assert (await session.scalars(select(TrackerAssignment))).all() == []
+
+
+async def test_the_dni_of_a_person_is_required(session: AsyncSession) -> None:
+    """A person without a DNI is refused: the document identifies them."""
+    session.add(Person(full_name="A person of the COE", dni=None))
+
+    with pytest.raises(IntegrityError):
+        await session.commit()
+    await session.rollback()
+
+
+async def test_the_dni_of_a_person_is_unique(session: AsyncSession) -> None:
+    """Two people cannot carry the same DNI."""
+    session.add(Person(full_name="A person of the COE", dni="07655877"))
+    await session.commit()
+
+    session.add(Person(full_name="Another person of the COE", dni="07655877"))
+
+    with pytest.raises(IntegrityError):
+        await session.commit()
+    await session.rollback()
+
+
+async def test_the_phone_of_a_person_is_optional(session: AsyncSession) -> None:
+    """The roster does not always carry a phone, and a person is still a person."""
+    session.add(Person(full_name="A person of the COE", dni="10203041"))
+    await session.commit()
+
+    session.add(Person(full_name="Another person of the COE", dni="10203042"))
+    await session.commit()
+
+    people = (await session.scalars(select(Person))).all()
+
+    assert len(people) == 2
+    assert all(person.phone is None for person in people)
+
+
+async def test_the_dni_keeps_its_leading_zero(session: AsyncSession) -> None:
+    """The DNI is a document and not a number: the zero is part of it."""
+    session.add(Person(full_name="A person of the COE", dni="07655877"))
+    await session.commit()
+
+    person = (await session.scalars(select(Person))).one()
+
+    assert person.dni == "07655877"
 
 
 async def test_the_instant_of_a_row_is_utc(session: AsyncSession) -> None:
