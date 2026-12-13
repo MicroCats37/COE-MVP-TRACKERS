@@ -7,6 +7,7 @@ and with the queries that it rendered.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -366,6 +367,32 @@ async def test_the_position_of_one_tracker_does_not_read_the_whole_fleet() -> No
 
     assert len(storage.queries) == 2
     assert all('group(columns: ["devEui", "_field"])' not in query for query in storage.queries)
+
+
+async def test_the_fleet_limits_concurrent_position_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fleet does not overwhelm the storage with every tracker at once."""
+    storage = FakeInflux()
+    storage.answer_by_default(
+        [{MAPPING.dev_eui_tag: f"tracker-{index}", "_time": START} for index in range(12)]
+    )
+    repository = InfluxTelemetryRepository(storage, MAPPING, bucket="GPS")
+    active = 0
+    peak = 0
+
+    async def position_of(_identity: str) -> None:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+
+    monkeypatch.setattr(repository, "_position_of", position_of)
+
+    await repository.last_positions()
+
+    assert peak == 4
 
 
 async def test_the_position_is_searched_in_the_canonical_window() -> None:

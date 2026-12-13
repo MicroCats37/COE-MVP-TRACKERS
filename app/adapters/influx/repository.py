@@ -55,6 +55,7 @@ __all__ = ["InfluxTelemetryRepository"]
 # else reaches the text of a query.
 _IDENTITY_PATTERN = re.compile(r"^[0-9A-Za-z_.]{1,64}$")
 _FIELD_PATTERN = re.compile(r"^[0-9A-Za-z_.\-]{1,64}$")
+_FLEET_POSITION_CONCURRENCY = 4
 
 
 def _identity(value: str) -> str:
@@ -259,7 +260,13 @@ class InfluxTelemetryRepository:
         )
 
         identities = sorted(deliveries)
-        found = await asyncio.gather(*(self._position_of(identity) for identity in identities))
+        semaphore = asyncio.Semaphore(_FLEET_POSITION_CONCURRENCY)
+
+        async def limited_position(identity: str) -> TrackerPosition | None:
+            async with semaphore:
+                return await self._position_of(identity)
+
+        found = await asyncio.gather(*(limited_position(identity) for identity in identities))
 
         positions: dict[str, TrackerPosition] = {}
         for identity, position in zip(identities, found, strict=True):
