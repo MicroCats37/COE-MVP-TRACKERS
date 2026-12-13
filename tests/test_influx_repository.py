@@ -7,7 +7,7 @@ and with the queries that it rendered.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -15,7 +15,7 @@ from app.adapters.influx.models import HistoryQuery
 from app.adapters.influx.repository import InfluxTelemetryRepository
 from app.adapters.influx.schema import InfluxSchemaMapping
 from app.errors import InvalidRequestError
-from tests.influx_support import FakeInflux, load_fixture
+from tests.influx_support import FakeInflux, ModeledInflux, TrackedInstant, load_fixture
 
 MAPPING = InfluxSchemaMapping()
 START = datetime(2026, 11, 27, 0, 0, tzinfo=UTC)
@@ -35,15 +35,6 @@ def storage() -> FakeInflux:
     # field, the last fix of the device and the coordinates of that instant.
     fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
     fake.answer("r._value == 0", load_fixture("last_position_of_device"))
-    fake.answer(
-        "range(start: 2026-11-27T09:50:00Z",
-        load_fixture("last_position_of_device"),
-    )
-    # The last delivery of every tracker: the last value of every field.
-    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
-    # The instant of the last fix of the device, and the coordinates of that
-    # instant: the fix of the device is the one of the 27th of noviembre.
-    fake.answer('r._field == "is_gateway_location"', load_fixture("last_position_of_device"))
     fake.answer(
         "range(start: 2026-11-27T09:50:00Z",
         load_fixture("last_position_of_device"),
@@ -227,16 +218,14 @@ async def test_the_last_position_is_the_one_that_the_tracker_measured(
     assert position.is_gateway_location is False
 
 
-async def test_the_position_of_the_gateway_is_the_fallback(
-    storage: FakeInflux,
-) -> None:
+async def test_the_position_of_the_gateway_is_the_fallback() -> None:
     """A tracker that never got a fix reports the position of the gateway."""
     fake = FakeInflux()
-    # The last delivery of the tracker is the position of the gateway.
-    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position_of_gateway"))
     # The tracker never got a fix of its own.
     fake.answer("r._value == 0", [])
-    # The position of the gateway is read in its exact instant.
+    # The last complete position of the gateway, and the position of that
+    # exact instant.
+    fake.answer("r._value == 1", load_fixture("last_position_of_gateway"))
     fake.answer(
         "range(start: 2026-11-27T10:20:00Z",
         load_fixture("last_position_of_gateway"),
@@ -258,6 +247,142 @@ async def test_a_tracker_without_a_position_has_no_position() -> None:
     position = await repository.last_position(IDENTITY)
 
     assert position is None
+
+
+async def test_the_fix_of_the_device_is_the_newest_instant_with_a_whole_position() -> None:
+    """The fix of the device carries the two coordinates and the flag.
+
+    The fix is the newest instant that carries the **whole** position of the
+    device, and not the newest instant that carries the flag: a tracker whose
+    GNSS failed carries the flag and no coordinates at all.
+    """
+    fix = datetime(2026, 12, 10, 1, 34, 15, tzinfo=UTC)
+    storage = ModeledInflux(
+        (
+            TrackedInstant(at=fix, latitude=-12.089605, longitude=-76.992984, gateway=0),
+            TrackedInstant(at=datetime(2026, 12, 10, 14, 28, 38, tzinfo=UTC), gateway=0),
+        )
+    )
+    repository = InfluxTelemetryRepository(storage, MAPPING, bucket="GPS")
+
+    position = await repository.last_position(IDENTITY)
+
+    assert position is not None
+    assert position.at == fix
+    assert position.latitude == -12.089605
+    assert position.longitude == -76.992984
+    assert position.is_gateway_location is False
+    assert position.altitude is None
+
+
+async def test_many_rows_with_the_flag_and_no_coordinates_do_not_hide_the_fix() -> None:
+    """The rows that carry the flag and no coordinates are not a position.
+
+    The deployment writes the flag of the device on every row that carries a
+    latitude, and a tracker whose GNSS failed writes it hundreds of times.
+    The search asks for the whole position in one instant, so those rows do
+    not hide the fix that came before them.
+    """
+    fix = datetime(2026, 12, 10, 1, 34, 15, tzinfo=UTC)
+    instants = tuple(
+        TrackedInstant(at=fix + timedelta(minutes=index), gateway=0) for index in range(1, 60)
+    ) + (TrackedInstant(at=fix, latitude=-12.089605, longitude=-76.992984, gateway=0),)
+    storage = ModeledInflux(instants)
+    repository = InfluxTelemetryRepository(storage, MAPPING, bucket="GPS")
+
+    position = await repository.last_position(IDENTITY)
+
+    assert position is not None
+    assert position.at == fix
+    assert position.is_gateway_location is False
+    # The fix is searched with one query and read with another one: the
+    # search does not walk back through the rows that carry no coordinates.
+    assert len(storage.queries) == 2
+
+
+async def test_the_position_of_the_gateway_is_the_fallback_of_the_device() -> None:
+    """A tracker that never got a fix reports the position of the gateway."""
+    gateway = datetime(2026, 12, 13, 18, 24, 10, tzinfo=UTC)
+    storage = ModeledInflux(
+        (TrackedInstant(at=gateway, latitude=-12.09066, longitude=-77.0474, gateway=1),)
+    )
+    repository = InfluxTelemetryRepository(storage, MAPPING, bucket="GPS")
+
+    position = await repository.last_position(IDENTITY)
+
+    assert position is not None
+    assert position.at == gateway
+    assert position.latitude == -12.09066
+    assert position.is_gateway_location is True
+
+
+async def test_a_tracker_without_a_whole_position_has_no_position() -> None:
+    """A tracker that never reported a whole position has none."""
+    storage = ModeledInflux(
+        (TrackedInstant(at=datetime(2026, 12, 13, 18, 24, 10, tzinfo=UTC), gateway=0),)
+    )
+    repository = InfluxTelemetryRepository(storage, MAPPING, bucket="GPS")
+
+    position = await repository.last_position(IDENTITY)
+
+    assert position is None
+
+
+async def test_the_position_is_read_in_the_exact_instant_of_the_fix() -> None:
+    """The coordinates and the flag come from the same point.
+
+    The position is read with a window of a millisecond around the instant of
+    the fix: a flag of one instant and the coordinates of another one would
+    say that the tracker measured a position that it never measured.
+    """
+    fix = datetime(2026, 12, 10, 1, 34, 15, tzinfo=UTC)
+    storage = ModeledInflux(
+        (TrackedInstant(at=fix, latitude=-12.089605, longitude=-76.992984, gateway=0),)
+    )
+    repository = InfluxTelemetryRepository(storage, MAPPING, bucket="GPS")
+
+    await repository.last_position(IDENTITY)
+
+    assert (
+        "range(start: 2026-12-10T01:34:15Z, stop: 2026-12-10T01:34:15.001000Z)"
+        in (storage.queries[1])
+    )
+
+
+async def test_the_position_of_one_tracker_does_not_read_the_whole_fleet() -> None:
+    """The fleet is not read to answer for one tracker.
+
+    The read of the fleet is one query and the read of every tracker is
+    another one, and the confirmation of the persistence asks for one tracker
+    at a time.
+    """
+    fix = datetime(2026, 12, 10, 1, 34, 15, tzinfo=UTC)
+    storage = ModeledInflux(
+        (TrackedInstant(at=fix, latitude=-12.089605, longitude=-76.992984, gateway=0),)
+    )
+    repository = InfluxTelemetryRepository(storage, MAPPING, bucket="GPS")
+
+    await repository.last_position(IDENTITY)
+
+    assert len(storage.queries) == 2
+    assert all('group(columns: ["devEui", "_field"])' not in query for query in storage.queries)
+
+
+async def test_the_position_is_searched_in_the_canonical_window() -> None:
+    """The position of a tracker is searched in the canonical window.
+
+    The window of the position is the one of the configuration, and the
+    default of the service is the canonical one of 360 days.
+    """
+    fix = datetime(2026, 12, 10, 1, 34, 15, tzinfo=UTC)
+    storage = ModeledInflux(
+        (TrackedInstant(at=fix, latitude=-12.089605, longitude=-76.992984, gateway=0),)
+    )
+    repository = InfluxTelemetryRepository(storage, MAPPING, bucket="GPS")
+
+    await repository.last_position(IDENTITY)
+
+    assert "|> range(start: -8640h)" in storage.queries[0]
 
 
 async def test_the_identity_is_folded_to_the_shape_the_telemetry_carries(

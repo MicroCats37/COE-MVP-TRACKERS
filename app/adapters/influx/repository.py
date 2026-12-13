@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -31,7 +30,8 @@ from app.adapters.influx.models import (
 from app.adapters.influx.queries import (
     render_events_history,
     render_history,
-    render_last_device_fix,
+    render_last_complete_device_fix,
+    render_last_complete_gateway_position,
     render_last_positions,
     render_last_value,
     render_last_values,
@@ -88,10 +88,9 @@ class InfluxTelemetryRepository:
         *,
         bucket: str,
         last_value_lookback_hours: int = 168,
-        position_lookback_hours: int = 720,
+        position_lookback_hours: int = 8640,
         max_limit: int = 1000,
         max_events: int = 500,
-        device_fix_attempts: int = 3,
     ) -> None:
         self._executor = executor
         self._mapping = mapping
@@ -100,7 +99,6 @@ class InfluxTelemetryRepository:
         self._position_lookback_hours = position_lookback_hours
         self._max_limit = max_limit
         self._max_events = max_events
-        self._device_fix_attempts = device_fix_attempts
 
     @property
     def mapping(self) -> InfluxSchemaMapping:
@@ -228,22 +226,21 @@ class InfluxTelemetryRepository:
         fallback: a tracker that never got a fix reports the position of the
         gateway that heard it, and that position is not where the subject is.
 
-        The position of the tracker is searched the same way that the fleet
-        searches it, so both answer the same thing.
+        Only the tracker that was asked for is read: the fleet is not read to
+        answer for one tracker, and the position of one tracker is searched
+        the same way that the fleet searches it, so both answer the same
+        thing.
         """
         identity = _identity(dev_eui)
-        positions = await self.last_positions()
-        position = positions.get(identity)
-        if position is None:
-            return None
-        return position
+        return await self._position_of(identity)
 
     async def last_positions(self) -> dict[str, TrackerPosition]:
         """The last known position of every tracker of the fleet.
 
-        Three reads and no more: the instants that every tracker reported,
-        the instant of the last fix that the **device** reported and the
-        position of every tracker in that exact instant.
+        The fleet is read with one query and every tracker is read with its
+        own: the instants that every tracker reported, the instant of the
+        last complete fix that the **device** reported and the position of
+        that exact instant.
 
         The position of an instant is read with a window of a millisecond, so
         the coordinates and the flag that says who measured them always come
@@ -251,7 +248,7 @@ class InfluxTelemetryRepository:
         another one would say that the tracker measured a position that it
         never measured.
         """
-        instants = self._instants(
+        deliveries = self._instants(
             await self._read(
                 render_last_positions(
                     self._mapping,
@@ -261,10 +258,8 @@ class InfluxTelemetryRepository:
             )
         )
 
-        identities = sorted(instants)
-        found = await asyncio.gather(
-            *(self._position_of(identity, instants[identity]) for identity in identities)
-        )
+        identities = sorted(deliveries)
+        found = await asyncio.gather(*(self._position_of(identity) for identity in identities))
 
         positions: dict[str, TrackerPosition] = {}
         for identity, position in zip(identities, found, strict=True):
@@ -272,91 +267,84 @@ class InfluxTelemetryRepository:
                 continue
             positions[identity] = replace(
                 position,
-                last_delivery_at=instants[identity]["delivery_at"],
+                last_delivery_at=deliveries[identity],
             )
         return positions
 
-    async def _position_of(
-        self,
-        identity: str,
-        instants: dict[str, object],
-    ) -> TrackerPosition | None:
+    async def _position_of(self, identity: str) -> TrackerPosition | None:
         """The position of a tracker: the one of the device, or the gateway's.
 
         The position that the **device** measured is the answer, and the
-        position of the gateway is the fallback. The last fix of the device
-        can be a tracker that got no position — the GNSS failed and the
-        gateway said nothing — and the fix before it is the one that did.
+        position of the gateway is the fallback. The search is for the newest
+        instant that carries the **whole** position: the two coordinates and
+        the flag at the same time.
+
+        A tracker whose GNSS failed carries the flag of the device and no
+        coordinates, and that instant is not a position: it does not hide the
+        fix that came before it and it is not the position of the tracker.
         """
-        for _ in range(self._device_fix_attempts):
-            fix = await self._last_device_fix(identity, instants.get("fix_at"))
-            if fix is None:
-                break
+        fix = await self._last_complete_instant(identity, gateway=False)
+        if fix is not None:
             position = await self._position_at(identity, fix)
             if position is not None:
                 return position
-            instants["fix_at"] = fix
 
-        return await self._position_at(identity, instants.get("position_at"))
+        gateway = await self._last_complete_instant(identity, gateway=True)
+        if gateway is None:
+            return None
+        return await self._position_at(identity, gateway)
 
-    async def _last_device_fix(
+    async def _last_complete_instant(
         self,
         identity: str,
-        before: datetime | None,
+        *,
+        gateway: bool,
     ) -> datetime | None:
-        """The instant of the last fix that the device reported."""
-        rows = await self._read(
-            render_last_device_fix(
+        """The newest instant that carries a whole position.
+
+        The instant carries the two coordinates and the flag that says who
+        measured them: the flag of the device is zero and the one of the
+        gateway is one.
+        """
+        if gateway:
+            flux = render_last_complete_gateway_position(
                 self._mapping,
                 bucket=self._bucket,
                 dev_eui=identity,
                 lookback_hours=self._position_lookback_hours,
-                before=before,
             )
-        )
+        else:
+            flux = render_last_complete_device_fix(
+                self._mapping,
+                bucket=self._bucket,
+                dev_eui=identity,
+                lookback_hours=self._position_lookback_hours,
+            )
+        rows = await self._read(flux)
         if not rows:
             return None
         instant = rows[0].get("_time")
         return instant if isinstance(instant, datetime) else None
 
-    def _instants(self, rows: list[dict[str, object]]) -> dict[str, dict[str, object]]:
-        """The instants of every tracker that the rows describe.
+    def _instants(self, rows: list[dict[str, object]]) -> dict[str, datetime]:
+        """The instant of the last delivery of every tracker.
 
-        The **delivery** is the newest instant that the tracker reported and
-        the **position** is the newest one that carried the two coordinates.
+        The **delivery** is the newest instant that the tracker reported: it
+        says whether the tracker is talking and not where it is.
         """
-        grouped: dict[str, list[Mapping[str, object]]] = {}
+        deliveries: dict[str, datetime] = {}
         for row in rows:
             identity = row.get(self._mapping.dev_eui_tag)
+            instant = row.get("_time")
             if not isinstance(identity, str) or not identity.strip():
                 continue
-            grouped.setdefault(identity.strip().lower(), []).append(row)
-
-        instants: dict[str, dict[str, object]] = {}
-        for identity, group in grouped.items():
-            deliveries = [
-                instant
-                for instant in (row.get("_time") for row in group)
-                if isinstance(instant, datetime)
-            ]
-            positions = [
-                instant
-                for instant in (
-                    row.get("_time")
-                    for row in group
-                    if row.get(self._mapping.latitude_field) is not None
-                    and row.get(self._mapping.longitude_field) is not None
-                )
-                if isinstance(instant, datetime)
-            ]
-            if not deliveries:
+            if not isinstance(instant, datetime):
                 continue
-            instants[identity] = {
-                "delivery_at": max(deliveries),
-                "position_at": max(positions) if positions else None,
-                "fix_at": None,
-            }
-        return instants
+            key = identity.strip().lower()
+            newest = deliveries.get(key)
+            if newest is None or instant > newest:
+                deliveries[key] = instant
+        return deliveries
 
     async def _position_at(
         self,

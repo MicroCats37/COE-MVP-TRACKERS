@@ -161,7 +161,7 @@ The adapter of InfluxDB answers with five reads:
   measured with its own GNSS, and the position of the **gateway** as the
   fallback — a gateway measures where it heard the tracker, not where the
   subject is. Both are read in the window of
-  `INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30 days — by default). A tracker
+  `INFLUX_POSITION_LOOKBACK_HOURS` (8640 h — 360 days — by default). A tracker
   that never reported one has no position.
 - **the presence** of a tracker: its **status** — `online` while it is
   delivering values and `offline` when the last one is late — with the

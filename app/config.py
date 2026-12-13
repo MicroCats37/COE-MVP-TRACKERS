@@ -133,7 +133,7 @@ class Settings(BaseSettings):
     # a tracker that stopped reporting; a window that is too long reads more
     # than the console needs.
     influx_last_value_lookback_hours: int = Field(default=168, ge=1)
-    influx_position_lookback_hours: int = Field(default=720, ge=1)
+    influx_position_lookback_hours: int = Field(default=8640, ge=1)
     # The largest number of instants that a history query may answer with.
     influx_history_max_limit: int = Field(default=1000, ge=1)
 

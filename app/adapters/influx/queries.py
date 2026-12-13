@@ -28,7 +28,8 @@ __all__ = [
     "MAX_FIELDS_PER_INSTANT",
     "render_events_history",
     "render_history",
-    "render_last_device_fix",
+    "render_last_complete_device_fix",
+    "render_last_complete_gateway_position",
     "render_last_positions",
     "render_last_value",
     "render_last_values",
@@ -66,17 +67,17 @@ def _relative_instant(hours: int) -> str:
     return f"-{hours}h"
 
 
-def _field_filter(fields: tuple[str, ...]) -> str:
+def _field_filter(fields: tuple[str, ...], *, indent: str = "  ") -> str:
     """The filter of the fields, or nothing when every field is wanted."""
     if not fields:
         return ""
     conditions = " or ".join(f"r._field == {_literal(name)}" for name in fields)
-    return f"  |> filter(fn: (r) => {conditions})\n"
+    return f"{indent}|> filter(fn: (r) => {conditions})\n"
 
 
-def _tag_filter(tag: str, value: str) -> str:
+def _tag_filter(tag: str, value: str, *, indent: str = "  ") -> str:
     """The filter of one tag."""
-    return f"  |> filter(fn: (r) => r[{_literal(tag)}] == {_literal(value)})\n"
+    return f"{indent}|> filter(fn: (r) => r[{_literal(tag)}] == {_literal(value)})\n"
 
 
 def render_history(
@@ -236,7 +237,77 @@ def render_last_positions(
     return query
 
 
-def render_last_device_fix(
+def _complete_position(
+    mapping: InfluxSchemaMapping,
+    *,
+    bucket: str,
+    dev_eui: str,
+    lookback_hours: int,
+    before: datetime | None,
+    flag: int,
+) -> str:
+    """The query of the newest instant that carries a **whole** position.
+
+    An instant is complete when it carries the two coordinates **and** the
+    flag at the same time. The flag alone does not say that a position is
+    there: the deployment writes the flag of the device on every row that
+    carries a latitude, even when the row carries no coordinates at all, and
+    such an instant is not a position.
+
+    The two branches of the union are counted at the same instant: an
+    instant with the two coordinates and the flag counts three values, and
+    an instant with the two coordinates and not the flag counts two. Only
+    the instants that count three are positions, and the newest of them is
+    the answer.
+
+    The `group(columns: [])` is not optional: a `group()` without columns
+    answers with no rows at all, and the `max` of the whole table names the
+    newest instant of the window.
+
+    The window is never pivoted: the whole window of the tracker would be
+    millions of rows, and the query answers with the one instant that the
+    console reads.
+    """
+    window = f"      |> range(start: {_relative_instant(lookback_hours)}"
+    if before is not None:
+        window += f", stop: {_instant(before)}"
+    window += ")"
+
+    measurement = (
+        f"      |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
+    )
+    identity = _tag_filter(mapping.dev_eui_tag, dev_eui, indent="      ")
+
+    coordinates = (
+        f"    from(bucket: {_literal(bucket)})\n"
+        f"{window}\n"
+        f"{measurement}"
+        f"{identity}"
+        f"{_field_filter((mapping.latitude_field, mapping.longitude_field), indent='      ')}"
+    ).rstrip("\n")
+    flagged = (
+        f"    from(bucket: {_literal(bucket)})\n"
+        f"{window}\n"
+        f"{measurement}"
+        f"{identity}"
+        f"      |> filter(fn: (r) => r._field == {_literal(mapping.gateway_location_field)})\n"
+        f"      |> filter(fn: (r) => r._value == {flag})\n"
+    ).rstrip("\n")
+
+    query = "union(\n  tables: [\n"
+    query += f"{coordinates},\n"
+    query += f"{flagged}\n"
+    query += "  ]\n"
+    query += ")\n"
+    query += '  |> group(columns: ["_time"])\n'
+    query += '  |> count(column: "_value")\n'
+    query += "  |> filter(fn: (r) => r._value >= 3)\n"
+    query += "  |> group(columns: [])\n"
+    query += '  |> max(column: "_time")\n'
+    return query
+
+
+def render_last_complete_device_fix(
     mapping: InfluxSchemaMapping,
     *,
     bucket: str,
@@ -246,28 +317,45 @@ def render_last_device_fix(
 ) -> str:
     """The query of the instant of the last fix that the **device** reported.
 
-    The flag says that the position was **not** measured by the gateway, and
-    the fix of the device is the last instant that carries it.
-
-    The flag alone does not say that the instant carried a position: a
-    tracker whose GNSS failed and whose gateway said nothing carries the flag
-    too, and that instant is not a position. The caller reads the
-    coordinates of the instant and, when they are not there, looks for the
-    fix before it.
+    The fix of the device is the newest instant that carries the flag of the
+    device — zero — **and** the two coordinates, at the same time. The flag
+    of the device is written on every row that carries a latitude, so the
+    rows that carry the flag and no coordinates are not fixes and they do not
+    hide the fix that came before them.
     """
-    query = f"from(bucket: {_literal(bucket)})\n"
-    query += f"  |> range(start: {_relative_instant(lookback_hours)}"
-    query += f", stop: {_instant(before)})" if before is not None else ")"
-    query += "\n"
-    query += (
-        f"  |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
+    return _complete_position(
+        mapping,
+        bucket=bucket,
+        dev_eui=dev_eui,
+        lookback_hours=lookback_hours,
+        before=before,
+        flag=0,
     )
-    query += _tag_filter(mapping.dev_eui_tag, dev_eui)
-    query += f'  |> filter(fn: (r) => r._field == "{mapping.gateway_location_field}")\n'
-    query += "  |> filter(fn: (r) => r._value == 0)\n"
-    query += f'  |> group(columns: ["{mapping.dev_eui_tag}"])\n'
-    query += '  |> max(column: "_time")\n'
-    return query
+
+
+def render_last_complete_gateway_position(
+    mapping: InfluxSchemaMapping,
+    *,
+    bucket: str,
+    dev_eui: str,
+    lookback_hours: int,
+    before: datetime | None = None,
+) -> str:
+    """The query of the instant of the last position that the **gateway** reported.
+
+    The position of the gateway is the newest instant that carries the flag
+    of the gateway — one — **and** the two coordinates, at the same time. It
+    is the fallback of the fix of the device: a gateway measures where **it**
+    heard the tracker, not where the subject is.
+    """
+    return _complete_position(
+        mapping,
+        bucket=bucket,
+        dev_eui=dev_eui,
+        lookback_hours=lookback_hours,
+        before=before,
+        flag=1,
+    )
 
 
 def render_position_at(

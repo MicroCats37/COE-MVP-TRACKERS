@@ -206,6 +206,27 @@ async def test_the_fleet_carries_the_position_and_the_status_of_every_tracker(
     assert "ageSeconds" in tracker["lastPosition"]
 
 
+async def test_the_fleet_keeps_the_delivery_facts_of_a_tracker_that_got_a_fix(
+    client: AsyncClient,
+) -> None:
+    """The position of the device and the delivery of the tracker are two facts.
+
+    The position moves back to the instant of the fix that the **device**
+    measured, and the delivery — the status, the `lastValueAt` and the
+    `ageSeconds` — keeps describing the last value that the tracker
+    delivered.
+    """
+    response = await client.get("/api/v1/trackers")
+
+    tracker = response.json()["data"][0]
+    position = tracker["lastPosition"]
+    assert position["isGatewayLocation"] is False
+    assert position["at"] == "2026-11-27T09:50:00.000Z"
+    assert position["lastValueAt"] == "2026-11-27T10:20:00.000Z"
+    assert position["ageSeconds"] is not None
+    assert position["status"] == ("online" if position["ageSeconds"] < 600 else "offline")
+
+
 async def test_the_position_carries_exactly_the_documented_fields(
     client: AsyncClient,
 ) -> None:

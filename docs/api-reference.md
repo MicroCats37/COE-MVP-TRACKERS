@@ -290,12 +290,13 @@ own GNSS is the one that the route answers with, and the position of the
 **gateway** is the fallback. A gateway measures where **it** heard the
 tracker, not where the subject is, so it is the answer only when the tracker
 got no fix of its own. Both are read in the window of
-`INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30 days — by default).
+`INFLUX_POSITION_LOOKBACK_HOURS` (8640 h — 360 days — by default).
 
 > The flag of the deployment does not say that a position is there: a tracker
-> whose GNSS failed **and** whose gateway said nothing carries the flag of
-> the tracker without any coordinate. The service refuses that instant and
-> looks for the fix before it.
+> whose GNSS failed **and** whose gateway said nothing carries the flag of the
+> tracker without any coordinate. The service asks for the instant that
+> carries the flag **and** the two coordinates, so such an instant is not a
+> position and it does not hide the fix that came before it.
 
 **Two instants, two questions**: the `at` is the instant of the **position**
 and the `lastValueAt` is the instant of the last **delivery**. They are not
@@ -1145,7 +1146,7 @@ configuration defines.
 | Setting | Default | What it covers |
 | ------- | ------- | -------------- |
 | `INFLUX_LAST_VALUE_LOOKBACK_HOURS` | `168` (7 days) | the last value of a field |
-| `INFLUX_POSITION_LOOKBACK_HOURS` | `720` (30 days) | the last known position of a tracker |
+| `INFLUX_POSITION_LOOKBACK_HOURS` | `8640` (360 days) | the last known position of a tracker |
 | `INFLUX_HISTORY_MAX_LIMIT` | `1000` | the largest number of instants of a history |
 | `TRACKER_OFFLINE_AFTER_SECONDS` | `600` (10 minutes) | after how long a tracker that stopped delivering values is `offline` |
 

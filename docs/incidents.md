@@ -410,12 +410,13 @@ tracker is talking **now**, and the `status` is measured against it.
 The position that the **tracker** measured with its own GNSS is the one that
 the route answers with, and the position of the **gateway** is the fallback:
 a gateway measures where *it* heard the tracker, not where the subject is.
-Both are read in the window of `INFLUX_POSITION_LOOKBACK_HOURS` (720 h — 30
+Both are read in the window of `INFLUX_POSITION_LOOKBACK_HOURS` (8640 h — 360
 days — by default).
 
 A tracker whose GNSS failed **and** whose gateway said nothing carries the
-flag of the tracker without any coordinate: the service refuses that instant
-and looks for the fix before it.
+flag of the tracker without any coordinate: the service asks for the instant
+that carries the flag **and** the two coordinates, so such an instant is not a
+position and it does not hide the fix that came before it.
 
 The `at` is the instant of the **position** and the `lastValueAt` is the
 instant of the last **delivery**: a tracker that got a fix an hour ago and
