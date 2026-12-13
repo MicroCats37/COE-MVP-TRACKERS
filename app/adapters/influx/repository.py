@@ -290,35 +290,48 @@ class InfluxTelemetryRepository:
         coordinates, and that instant is not a position: it does not hide the
         fix that came before it and it is not the position of the tracker.
         """
-        fix = await self._last_complete_instant(identity, gateway=False)
-        if fix is not None:
-            position = await self._position_at(identity, fix)
-            if position is not None:
-                return position
+        position = await self._last_position_of(identity, gateway=False)
+        if position is not None:
+            return position
+        return await self._last_position_of(identity, gateway=True)
 
-        gateway = await self._last_complete_instant(identity, gateway=True)
-        if gateway is None:
-            return None
-        return await self._position_at(identity, gateway)
-
-    async def _last_complete_instant(
+    async def _last_position_of(
         self,
         identity: str,
         *,
         gateway: bool,
-    ) -> datetime | None:
-        """The newest instant that carries a whole position.
+    ) -> TrackerPosition | None:
+        """The newest complete position measured by one source.
 
-        The instant carries the two coordinates and the flag that says who
-        measured them: the flag of the device is zero and the one of the
-        gateway is one.
+        ``last`` finds a candidate without loading the historical window. If
+        the candidate has no complete coordinates, the next query ends before
+        it and continues backwards until a complete position is found.
         """
+        before: datetime | None = None
+        while True:
+            instant = await self._last_candidate(identity, gateway=gateway, before=before)
+            if instant is None:
+                return None
+            position = await self._position_at(identity, instant)
+            if position is not None and position.is_gateway_location is gateway:
+                return position
+            before = instant
+
+    async def _last_candidate(
+        self,
+        identity: str,
+        *,
+        gateway: bool,
+        before: datetime | None,
+    ) -> datetime | None:
+        """The newest source flag before an optional instant."""
         if gateway:
             flux = render_last_complete_gateway_position(
                 self._mapping,
                 bucket=self._bucket,
                 dev_eui=identity,
                 lookback_hours=self._position_lookback_hours,
+                before=before,
             )
         else:
             flux = render_last_complete_device_fix(
@@ -326,6 +339,7 @@ class InfluxTelemetryRepository:
                 bucket=self._bucket,
                 dev_eui=identity,
                 lookback_hours=self._position_lookback_hours,
+                before=before,
             )
         rows = await self._read(flux)
         if not rows:

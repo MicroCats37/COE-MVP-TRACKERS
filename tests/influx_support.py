@@ -89,10 +89,8 @@ class ModeledInflux:
     """The storage that answers with the instants that it knows.
 
     The storage models the **rule** of the deployment and not the text of a
-    query: the answer of the query of a complete position is the newest
-    instant that carries the two coordinates and the flag that the query
-    asks for. A query that does not ask for the coordinates answers with the
-    newest instant of the flag, and the test sees the difference.
+    query: a candidate query answers with the newest source flag in its
+    window, and an exact query answers with the coordinates of one instant.
 
     The answer of the query of one exact instant is the position of that
     instant, when it carries the two coordinates.
@@ -105,38 +103,28 @@ class ModeledInflux:
     async def query(self, flux: str) -> list[FluxRow]:
         """Answers with the instants that the query asks for."""
         self.queries.append(flux)
-        if 'count(column: "_value")' in flux:
-            return self._complete(flux)
+        if 'r._field == "is_gateway_location"' in flux and "|> last()" in flux:
+            return self._candidate(flux)
         return self._at(flux)
 
-    def _complete(self, flux: str) -> list[FluxRow]:
-        """The newest instant that carries a whole position."""
+    def _candidate(self, flux: str) -> list[FluxRow]:
+        """The newest source flag inside the query window."""
         flag = 1 if "r._value == 1" in flux else 0
-        threshold = 3
-        marker = "r._value >= "
+        before: datetime | None = None
+        marker = ", stop: "
         if marker in flux:
-            threshold = int(flux.split(marker)[1].split(")")[0])
-        coordinates = "latitude" in flux and "longitude" in flux
+            raw = flux.split(marker)[1].split(")")[0]
+            before = datetime.fromisoformat(raw.replace("Z", "+00:00"))
 
         candidates = [
             instant
             for instant in self.instants
-            if instant.gateway == flag and self._count(instant, coordinates) >= threshold
+            if instant.gateway == flag and (before is None or instant.at < before)
         ]
         if not candidates:
             return []
         newest = max(candidates, key=lambda instant: instant.at)
-        return [FluxRow(values={"_time": newest.at, "_value": threshold})]
-
-    @staticmethod
-    def _count(instant: TrackedInstant, coordinates: bool) -> int:
-        """The values that the instant carries for the fields of the query."""
-        count = 0
-        if coordinates:
-            count += int(instant.latitude is not None)
-            count += int(instant.longitude is not None)
-        count += int(instant.gateway is not None)
-        return count
+        return [FluxRow(values={"_time": newest.at, "_value": flag})]
 
     def _at(self, flux: str) -> list[FluxRow]:
         """The position of the exact instant that the query asks for."""

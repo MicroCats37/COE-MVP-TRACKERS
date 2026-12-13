@@ -32,9 +32,12 @@ def storage() -> FakeInflux:
     fake.answer("pivot(", load_fixture("series_history"))
     fake.answer(MAPPING.events_measurement, load_fixture("events_history"))
     fake.answer("exists r.latitude", load_fixture("last_position"))
-    # The instants that every tracker reported: the last value of every
-    # field, the last fix of the device and the coordinates of that instant.
-    fake.answer('group(columns: ["devEui", "_field"])', load_fixture("last_position"))
+    # The last value of every series, the last device candidate and the
+    # coordinates of that exact instant.
+    fake.answer(
+        'r._measurement == "Geolocalizadores_LoRa")\n  |> last()',
+        load_fixture("last_position"),
+    )
     fake.answer("r._value == 0", load_fixture("last_position_of_device"))
     fake.answer(
         "range(start: 2026-11-27T09:50:00Z",
@@ -296,9 +299,16 @@ async def test_many_rows_with_the_flag_and_no_coordinates_do_not_hide_the_fix() 
     assert position is not None
     assert position.at == fix
     assert position.is_gateway_location is False
-    # The fix is searched with one query and read with another one: the
-    # search does not walk back through the rows that carry no coordinates.
-    assert len(storage.queries) == 2
+    # Every candidate lookup is a storage ``last`` and no query groups the
+    # historical window in memory.
+    searches = [
+        query
+        for query in storage.queries
+        if 'r._field == "is_gateway_location"' in query and "|> last()" in query
+    ]
+    assert searches
+    assert all("|> last()" in query for query in searches)
+    assert all("group(" not in query and "count(" not in query for query in searches)
 
 
 async def test_the_position_of_the_gateway_is_the_fallback_of_the_device() -> None:

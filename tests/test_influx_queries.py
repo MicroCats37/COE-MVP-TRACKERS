@@ -122,11 +122,11 @@ def test_the_last_value_reads_the_field_and_the_window_of_the_lookback() -> None
 
     assert "|> range(start: -168h)" in flux
     assert 'r._field == "battery"' in flux
-    assert '|> last(column: "_time")' in flux
+    assert "|> last()" in flux
 
 
 def test_the_last_positions_of_the_fleet_keep_the_two_coordinates() -> None:
-    """The fleet answers with one row per instant that a tracker reported."""
+    """The fleet reads only the last row of every storage series."""
     flux = render_last_positions(
         MAPPING,
         bucket="GPS",
@@ -134,10 +134,9 @@ def test_the_last_positions_of_the_fleet_keep_the_two_coordinates() -> None:
     )
 
     assert "|> range(start: -8640h)" in flux
-    assert '|> group(columns: ["devEui", "_field"])' in flux
     assert "|> last()" in flux
-    assert '|> group(columns: ["devEui"])' in flux
-    assert '|> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")' in flux
+    assert "group(" not in flux
+    assert "pivot(" not in flux
 
 
 def test_the_last_positions_of_the_fleet_do_not_pivot_the_whole_window() -> None:
@@ -152,18 +151,13 @@ def test_the_last_positions_of_the_fleet_do_not_pivot_the_whole_window() -> None
         lookback_hours=8640,
     )
 
-    assert '|> group(columns: ["devEui", "_field"])' in flux
-    assert flux.index("|> last()") < flux.index("|> pivot(")
+    assert "|> last()" in flux
+    assert "group(" not in flux
+    assert "pivot(" not in flux
 
 
-def test_the_last_complete_fix_of_the_device_asks_for_the_whole_position() -> None:
-    """The fix of the device carries the two coordinates and the flag.
-
-    The flag of the device is written on every row that carries a latitude,
-    even on the rows that carry no coordinates at all. The query asks for the
-    instant that carries the flag **and** the two coordinates, so those rows
-    are not fixes and they do not hide the fix that came before them.
-    """
+def test_the_last_complete_fix_of_the_device_reads_the_last_source_flag() -> None:
+    """The candidate uses storage ``last`` and does no historical grouping."""
     flux = render_last_complete_device_fix(
         MAPPING,
         bucket="GPS",
@@ -171,19 +165,16 @@ def test_the_last_complete_fix_of_the_device_asks_for_the_whole_position() -> No
         lookback_hours=8640,
     )
 
-    assert 'r._field == "latitude" or r._field == "longitude"' in flux
     assert 'r._field == "is_gateway_location"' in flux
     assert "r._value == 0" in flux
-    assert '|> group(columns: ["_time"])' in flux
-    assert '|> count(column: "_value")' in flux
-    assert "r._value >= 3" in flux
-    assert "  ]\n)\n  |> group" in flux
-    assert "|> group(columns: [])" in flux
-    assert '|> max(column: "_time")' in flux
+    assert "|> last()" in flux
+    assert "union(" not in flux
+    assert "group(" not in flux
+    assert "count(" not in flux
 
 
-def test_the_last_complete_position_of_the_gateway_asks_for_the_whole_position() -> None:
-    """The position of the gateway carries the two coordinates and the flag."""
+def test_the_last_complete_position_of_the_gateway_reads_the_last_source_flag() -> None:
+    """The gateway candidate is its last source flag in the full window."""
     flux = render_last_complete_gateway_position(
         MAPPING,
         bucket="GPS",
@@ -191,11 +182,11 @@ def test_the_last_complete_position_of_the_gateway_asks_for_the_whole_position()
         lookback_hours=8640,
     )
 
-    assert 'r._field == "latitude" or r._field == "longitude"' in flux
     assert 'r._field == "is_gateway_location"' in flux
     assert "r._value == 1" in flux
-    assert '|> count(column: "_value")' in flux
-    assert "r._value >= 3" in flux
+    assert "|> last()" in flux
+    assert "group(" not in flux
+    assert "count(" not in flux
 
 
 def test_the_fix_of_the_device_and_the_position_of_the_gateway_are_the_same_query() -> None:

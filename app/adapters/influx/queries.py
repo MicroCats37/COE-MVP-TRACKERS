@@ -166,7 +166,7 @@ def render_last_value(
     )
     query += _tag_filter(mapping.dev_eui_tag, dev_eui)
     query += f"  |> filter(fn: (r) => r._field == {_literal(field_key)})\n"
-    query += '  |> last(column: "_time")\n'
+    query += "  |> last()\n"
     return query
 
 
@@ -193,7 +193,7 @@ def render_last_values(
     )
     query += _tag_filter(mapping.dev_eui_tag, dev_eui)
     query += '  |> group(columns: ["_field"])\n'
-    query += '  |> last(column: "_time")\n'
+    query += "  |> last()\n"
     return query
 
 
@@ -203,37 +203,19 @@ def render_last_positions(
     bucket: str,
     lookback_hours: int,
 ) -> str:
-    """The query of the last instants of **every** tracker of the fleet.
+    """The last value of every series that the fleet reported.
 
-    It reads the **last value of every field** of every tracker instead of
-    every point of the window: the fleet is read with one query and not with
-    one per tracker, and the pivot of the whole window — which is millions of
-    rows — is never built.
-
-    The answer has one row per instant that a tracker reported: the newest
-    one is the **last delivery** and the newest one that carries the two
-    coordinates is the **last position**.
+    InfluxDB keeps one table per series, so ``last`` is pushed down to storage
+    and returns only one row per series. The repository then chooses the newest
+    row of every tracker as its last delivery without grouping or pivoting the
+    historical window in memory.
     """
-    position_fields = (
-        mapping.latitude_field,
-        mapping.longitude_field,
-        mapping.altitude_field,
-        mapping.gateway_location_field,
-    )
     query = f"from(bucket: {_literal(bucket)})\n"
     query += f"  |> range(start: {_relative_instant(lookback_hours)})\n"
     query += (
         f"  |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
     )
-    query += _field_filter(position_fields)
-    # The last value of every field of every tracker: one row per tracker and
-    # field instead of one row per point of the window.
-    query += f'  |> group(columns: ["{mapping.dev_eui_tag}", "_field"])\n'
     query += "  |> last()\n"
-    # The pivot gathers the fields of an instant: a tracker whose fields were
-    # written at different instants keeps one row per instant.
-    query += f'  |> group(columns: ["{mapping.dev_eui_tag}"])\n'
-    query += '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
     return query
 
 
@@ -246,64 +228,25 @@ def _complete_position(
     before: datetime | None,
     flag: int,
 ) -> str:
-    """The query of the newest instant that carries a **whole** position.
+    """The newest candidate instant for one source of a position.
 
-    An instant is complete when it carries the two coordinates **and** the
-    flag at the same time. The flag alone does not say that a position is
-    there: the deployment writes the flag of the device on every row that
-    carries a latitude, even when the row carries no coordinates at all, and
-    such an instant is not a position.
-
-    The two branches of the union are counted at the same instant: an
-    instant with the two coordinates and the flag counts three values, and
-    an instant with the two coordinates and not the flag counts two. Only
-    the instants that count three are positions, and the newest of them is
-    the answer.
-
-    The `group(columns: [])` is not optional: a `group()` without columns
-    answers with no rows at all, and the `max` of the whole table names the
-    newest instant of the window.
-
-    The window is never pivoted: the whole window of the tracker would be
-    millions of rows, and the query answers with the one instant that the
-    console reads.
+    The source flag is one series, so ``last`` is pushed down to storage and
+    never materializes the historical window. The repository reads the exact
+    instant to validate that both coordinates are present and, when they are
+    not, asks again with that instant as the exclusive upper bound.
     """
-    window = f"      |> range(start: {_relative_instant(lookback_hours)}"
+    query = f"from(bucket: {_literal(bucket)})\n"
+    query += f"  |> range(start: {_relative_instant(lookback_hours)}"
     if before is not None:
-        window += f", stop: {_instant(before)}"
-    window += ")"
-
-    measurement = (
-        f"      |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
-    )
-    identity = _tag_filter(mapping.dev_eui_tag, dev_eui, indent="      ")
-
-    coordinates = (
-        f"    from(bucket: {_literal(bucket)})\n"
-        f"{window}\n"
-        f"{measurement}"
-        f"{identity}"
-        f"{_field_filter((mapping.latitude_field, mapping.longitude_field), indent='      ')}"
-    ).rstrip("\n")
-    flagged = (
-        f"    from(bucket: {_literal(bucket)})\n"
-        f"{window}\n"
-        f"{measurement}"
-        f"{identity}"
-        f"      |> filter(fn: (r) => r._field == {_literal(mapping.gateway_location_field)})\n"
-        f"      |> filter(fn: (r) => r._value == {flag})\n"
-    ).rstrip("\n")
-
-    query = "union(\n  tables: [\n"
-    query += f"{coordinates},\n"
-    query += f"{flagged}\n"
-    query += "  ]\n"
+        query += f", stop: {_instant(before)}"
     query += ")\n"
-    query += '  |> group(columns: ["_time"])\n'
-    query += '  |> count(column: "_value")\n'
-    query += "  |> filter(fn: (r) => r._value >= 3)\n"
-    query += "  |> group(columns: [])\n"
-    query += '  |> max(column: "_time")\n'
+    query += (
+        f"  |> filter(fn: (r) => r._measurement == {_literal(mapping.telemetry_measurement)})\n"
+    )
+    query += _tag_filter(mapping.dev_eui_tag, dev_eui)
+    query += f"  |> filter(fn: (r) => r._field == {_literal(mapping.gateway_location_field)})\n"
+    query += f"  |> filter(fn: (r) => r._value == {flag})\n"
+    query += "  |> last()\n"
     return query
 
 
@@ -315,14 +258,7 @@ def render_last_complete_device_fix(
     lookback_hours: int,
     before: datetime | None = None,
 ) -> str:
-    """The query of the instant of the last fix that the **device** reported.
-
-    The fix of the device is the newest instant that carries the flag of the
-    device — zero — **and** the two coordinates, at the same time. The flag
-    of the device is written on every row that carries a latitude, so the
-    rows that carry the flag and no coordinates are not fixes and they do not
-    hide the fix that came before them.
-    """
+    """The newest candidate for a position that the **device** reported."""
     return _complete_position(
         mapping,
         bucket=bucket,
@@ -341,13 +277,7 @@ def render_last_complete_gateway_position(
     lookback_hours: int,
     before: datetime | None = None,
 ) -> str:
-    """The query of the instant of the last position that the **gateway** reported.
-
-    The position of the gateway is the newest instant that carries the flag
-    of the gateway — one — **and** the two coordinates, at the same time. It
-    is the fallback of the fix of the device: a gateway measures where **it**
-    heard the tracker, not where the subject is.
-    """
+    """The newest candidate for a position that the **gateway** reported."""
     return _complete_position(
         mapping,
         bucket=bucket,
